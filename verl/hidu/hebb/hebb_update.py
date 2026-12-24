@@ -1,12 +1,28 @@
+# Copyright 2026 Individual Contributor
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Apply Hebbian updates to tensor-parallel Transformer Engine linear layers."""
 
-import torch 
+import torch
 import torch.distributed as dist
-from megatron.core.extensions.transformer_engine import (
-    TELayerNormColumnParallelLinear, TERowParallelLinear,
-    )
-from megatron.core import parallel_state as mpu
 import torch.nn.functional as F
+from megatron.core import parallel_state as mpu
+from megatron.core.extensions.transformer_engine import (
+    TELayerNormColumnParallelLinear,
+    TERowParallelLinear,
+)
+
 
 @torch.no_grad()
 def all_gather_tp_tensors_hook(module, input, output):
@@ -42,7 +58,7 @@ def all_gather_tp_tensors_hook(module, input, output):
 
         gathered_weight = [torch.zeros_like(tp_weight) for _ in range(tp_size)]
         dist.all_gather(gathered_weight, tp_weight, group=tp_group)
-        full_weight = torch.cat(gathered_weight, dim=0) 
+        full_weight = torch.cat(gathered_weight, dim=0)
 
         return full_input, full_output, full_weight
     elif isinstance(module, TERowParallelLinear):
@@ -62,6 +78,7 @@ def all_gather_tp_tensors_hook(module, input, output):
         full_weight = torch.cat(gathered_weight, dim=-1)
         return full_input, full_output, full_weight
 
+
 def hebb_forward_hook(module, input, kwargs, output):
     """Updates the local weight shard in place when module.hebb_update is enabled.
 
@@ -78,16 +95,16 @@ def hebb_forward_hook(module, input, kwargs, output):
         kwargs: Unused keyword arguments from the forward pass.
         output: Output tensor or tuple containing the tensor first.
     """
-    if hasattr(module, 'hebb_update') and module.hebb_update:
+    if hasattr(module, "hebb_update") and module.hebb_update:
         full_input, full_output, full_weight = all_gather_tp_tensors_hook(module, input, output)
-        lr=1e-6
+        lr = 1e-6
         _sequence_axis = 0
         x = torch.permute(full_input, (1, 0, 2))
         y = torch.permute(full_output, (1, 0, 2))
-        yx = y.mean(_sequence_axis).transpose(0,1) @ x.mean(_sequence_axis)
+        yx = y.mean(_sequence_axis).transpose(0, 1) @ x.mean(_sequence_axis)
         yw = (y**2).mean(1).mean(0).unsqueeze(1) * full_weight
         delta = F.normalize(yx - yw, dim=0)
-        new_weight = lr*delta + full_weight
+        new_weight = lr * delta + full_weight
         new_weight.requires_grad = False
         tp_size = mpu.get_tensor_model_parallel_world_size()
         current_rank = mpu.get_tensor_model_parallel_rank()

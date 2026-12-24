@@ -1,9 +1,25 @@
+# Copyright 2026 Individual Contributor
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Measure how much transformer blocks change the direction of hidden states."""
 
 from dataclasses import dataclass
-from typing import List, Optional, Dict
+from typing import Optional
+
 import numpy as np
 import torch
+
 
 @dataclass
 class ImportanceCalculationState:
@@ -15,19 +31,20 @@ class ImportanceCalculationState:
     """
 
     enable: bool
-    layers_to_analyze: List[str]
+    layers_to_analyze: list[str]
+
 
 class AngularDistanceWeightImportanceCalculator:
     """Accumulates angular distances by layer on the current distributed rank."""
 
-    _distance: Dict[str, List[float]] = {}
+    _distance: dict[str, list[float]] = {}
 
     def __init__(self) -> None:
         """Starts with an empty history and collection disabled."""
         self._distance = {}
         self._state = ImportanceCalculationState(enable=False, layers_to_analyze=[])
 
-    def get_importance(self)->Dict[str, float]:
+    def get_importance(self) -> dict[str, float]:
         """Summarizes the distances recorded on this rank.
 
         Returns:
@@ -41,7 +58,7 @@ class AngularDistanceWeightImportanceCalculator:
         npu_rank[torch.distributed.get_rank()] = distance_dict
         return npu_rank
 
-    def reset_analyzed_blocks(self,transformer_block:List[str]):
+    def reset_analyzed_blocks(self, transformer_block: list[str]):
         """Clears the distance history and records a layer list.
 
         Args:
@@ -66,8 +83,8 @@ class AngularDistanceWeightImportanceCalculator:
             output_ = output[0].transpose(1, 0)
             distance = self.compute_block_distance(input_, output_)
             if module.layer_number not in list(self._distance.keys()):
-                self._distance[module.layer_number] = [sum(distance)/len(distance)]
-            self._distance[module.layer_number].append(sum(distance)/len(distance))
+                self._distance[module.layer_number] = [sum(distance) / len(distance)]
+            self._distance[module.layer_number].append(sum(distance) / len(distance))
 
     def enable_calculation(self) -> None:
         """Starts collecting distances without clearing previous observations."""
@@ -88,17 +105,17 @@ class AngularDistanceWeightImportanceCalculator:
             The mean angle divided by pi as a float, or None if the first cosine
             similarity is NaN. Later NaNs use the largest valid similarity.
         """
-        x_l_norm = x_l /torch.norm(x_l, p=2, dim=-1, keepdim=True)
-        x_l_plus_n_norm = x_l_plus_n /torch.norm(x_l_plus_n, dim=-1, keepdim=True)
+        x_l_norm = x_l / torch.norm(x_l, p=2, dim=-1, keepdim=True)
+        x_l_plus_n_norm = x_l_plus_n / torch.norm(x_l_plus_n, dim=-1, keepdim=True)
         cosine_similarity = (x_l_norm * x_l_plus_n_norm).sum(-1)
         if cosine_similarity.isnan()[0].item():
             return None
         good_value = cosine_similarity[~cosine_similarity.isnan()].max()
         cosine_similarity[cosine_similarity.isnan()] = good_value
-        distance = torch.acos(cosine_similarity.clamp(min = -1.0, max = 1.0))/ torch.pi
+        distance = torch.acos(cosine_similarity.clamp(min=-1.0, max=1.0)) / torch.pi
         return float(distance.mean().item())
 
-    def get_max(self, distances: List[Optional[float]]) -> List[float]:
+    def get_max(self, distances: list[Optional[float]]) -> list[float]:
         """Fills missing and zero distances with the batch maximum.
 
         Args:
@@ -112,7 +129,7 @@ class AngularDistanceWeightImportanceCalculator:
         return list(map(lambda x: x or max(distances_without_none), distances))
         return max(distances)
 
-    def compute_block_distance(self, hidden_states: List[torch.Tensor], outputs: List[torch.Tensor]) -> List[float]:
+    def compute_block_distance(self, hidden_states: list[torch.Tensor], outputs: list[torch.Tensor]) -> list[float]:
         """Computes angular distances for a batch of sequences.
 
         Args:
@@ -124,7 +141,7 @@ class AngularDistanceWeightImportanceCalculator:
             replaced by get_max.
         """
         distances = []
-        for microbatch_input, microbatch_output in zip(hidden_states, outputs):
+        for microbatch_input, microbatch_output in zip(hidden_states, outputs, strict=False):
             blocks_distance = self.angular_distance(microbatch_input, microbatch_output)
             distances.append(blocks_distance)
         return self.get_max(distances)

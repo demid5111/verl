@@ -1,12 +1,25 @@
+# Copyright 2026 Individual Contributor
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Select transformer blocks using angular distances collected across ranks."""
 
-from typing import Dict, List, Optional, Tuple
-
-import numpy as np 
-import torch 
+import numpy as np
+import torch
 import torch.distributed as dist
 
 from verl.hidu.importance.calculate_importance_blocks import AngularDistanceWeightImportanceCalculator
+
 
 class WeightImportanceAnalysis:
     """Selects transformer blocks using scores from all distributed ranks.
@@ -19,7 +32,7 @@ class WeightImportanceAnalysis:
         npu_cards: Number of ranks in the default process group.
     """
 
-    def __init__(self, hidu_config: Dict) -> None:
+    def __init__(self, hidu_config: dict) -> None:
         """Initializes all decoder blocks as candidates after distributed setup.
 
         Args:
@@ -32,7 +45,7 @@ class WeightImportanceAnalysis:
         self._num_hidden_layers = hidu_config["num_hidden_layers"]
 
         self.blocks_to_freeze = []
-        self.blocks_to_analyze = [i for i in range(1, self._num_hidden_layers+1)]
+        self.blocks_to_analyze = [i for i in range(1, self._num_hidden_layers + 1)]
         self.calculator_importance_score = AngularDistanceWeightImportanceCalculator()
         self.npu_cards = torch.distributed.get_world_size()
 
@@ -54,11 +67,10 @@ class WeightImportanceAnalysis:
         Raises:
             ZeroDivisionError: If no rank reports a score for a candidate.
         """
-        blocks_importance =self.calculator_importance_score.get_importance()
+        blocks_importance = self.calculator_importance_score.get_importance()
         output = [None for _ in range(self.npu_cards)]
         dist.all_gather_object(output, blocks_importance)
-        blocks_importance = {
-            block_number: score for subblocks in output for block_number, score in subblocks.items()}
+        blocks_importance = {block_number: score for subblocks in output for block_number, score in subblocks.items()}
         importance_common = {}
         for block in self.blocks_to_analyze:
             temp_average_block = 0
@@ -72,22 +84,20 @@ class WeightImportanceAnalysis:
         blocks_importance = importance_common
         selection_ratio = self._selection_ratio
         self.blocks_to_analyze = self.get_adapters_to_train(
-            layers_importance = blocks_importance, 
-            selection_ratio = selection_ratio,
+            layers_importance=blocks_importance,
+            selection_ratio=selection_ratio,
         )
 
-        self.blocks_to_freeze = list(
-            set(range(1,self._num_hidden_layers + 1)) - set(self.blocks_to_analyze)
-        )
+        self.blocks_to_freeze = list(set(range(1, self._num_hidden_layers + 1)) - set(self.blocks_to_analyze))
 
         self.calculator_importance_score.reset_analyzed_blocks(self.blocks_to_freeze)
         self.calculator_importance_score.disable_calculation()
 
     def get_adapters_to_train(
-            self, 
-            layers_importance: Dict[str, float],
-            selection_ratio: float,
-    ) -> List[str]:
+        self,
+        layers_importance: dict[str, float],
+        selection_ratio: float,
+    ) -> list[str]:
         """Returns block identifiers in descending order of importance.
 
         Args:
@@ -103,4 +113,4 @@ class WeightImportanceAnalysis:
         sorted_indices = all_importance.argsort()[::-1]
         sorted_blocks = all_blocks[sorted_indices]
 
-        return list(sorted_blocks[: int(len(sorted_blocks)* selection_ratio)].tolist())
+        return list(sorted_blocks[: int(len(sorted_blocks) * selection_ratio)].tolist())

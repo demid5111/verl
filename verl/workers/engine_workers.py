@@ -30,6 +30,9 @@ from tensordict import TensorDict
 from torch.distributed.device_mesh import init_device_mesh
 
 from verl.checkpoint_engine import CheckpointEngineRegistry
+from verl.hidu.importance.select_important_blocks import WeightImportanceAnalysis
+from verl.hidu.model_state_manager import ModelStateManager
+from verl.hidu.utils import get_model_layers
 from verl.single_controller.base import Worker
 from verl.single_controller.base.decorator import Dispatch, make_nd_compute_dataproto_dispatch_fn, register
 from verl.trainer.distillation import distillation_ppo_loss, is_distillation_enabled
@@ -61,10 +64,6 @@ from verl.workers.qat import dispatch_rollout_weight_quantizer
 from verl.workers.qat.low_precision import bf16_layers_at_start_end, real_nvfp4_enabled
 from verl.workers.rollout.base import BaseRollout, get_rollout_class
 from verl.workers.utils.losses import get_ppo_batch_prepare_fn, ppo_loss
-
-from verl.hidu.importance.select_important_blocks import WeightImportanceAnalysis
-from verl.hidu.model_state_manager import ModelStateManager
-from verl.hidu.utils import get_model_layers
 
 logger = logging.getLogger(__file__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
@@ -302,21 +301,25 @@ class TrainingWorker(Worker, DistProfilerExtension):
             hidu_config: Engine settings for enabling HiDU, selecting important
                 blocks and setting the inclusive final_index_for_hebb.
         """
-        from verl.hidu.hebb.hebb_update import hebb_forward_hook
+        from megatron.core.distributed import DistributedDataParallel
         from megatron.core.extensions.transformer_engine import (
             TELayerNormColumnParallelLinear,
             TERowParallelLinear,
         )
-        from megatron.core.distributed import DistributedDataParallel
-        self.is_hidu_enabled = hidu_config['is_hidu_enabled']
+
+        from verl.hidu.hebb.hebb_update import hebb_forward_hook
+
+        self.is_hidu_enabled = hidu_config["is_hidu_enabled"]
         if self.is_hidu_enabled and type(self.engine.module[0]) is DistributedDataParallel:
             self.weight_analyzer = WeightImportanceAnalysis(hidu_config)
             for module in get_model_layers(self.engine.module[0]):
                 module.register_forward_hook(self.weight_analyzer.provided_forward_hook(), with_kwargs=True)
                 for sub_module in module.modules():
-                    if isinstance(sub_module, TELayerNormColumnParallelLinear) or isinstance(sub_module, TERowParallelLinear):
-                        sub_module.register_forward_hook(hebb_forward_hook, with_kwargs = True)
-            self.blocks_for_hebb = list(range(1, hidu_config['final_index_for_hebb'] + 1 ))
+                    if isinstance(sub_module, TELayerNormColumnParallelLinear) or isinstance(
+                        sub_module, TERowParallelLinear
+                    ):
+                        sub_module.register_forward_hook(hebb_forward_hook, with_kwargs=True)
+            self.blocks_for_hebb = list(range(1, hidu_config["final_index_for_hebb"] + 1))
         self.state_model_manager = ModelStateManager()
 
     def _make_mini_batches(self, data: TensorDict) -> tuple[Iterator[TensorDict], int]:
@@ -379,7 +382,11 @@ class TrainingWorker(Worker, DistProfilerExtension):
         disable_auto_offload = tu.pop(data, key="disable_auto_offload", default=False)
         # Older callers dispatch all their PPO epochs in one RPC.
         is_last_epoch_dispatch = tu.pop(data, key="is_last_epoch_dispatch", default=True)
-        if self.engine_config["hidu_config"]["is_hidu_enabled"] and data["iteration"] !=  0 and data["iteration"] % self.weight_analyzer.weight_importance_iterations == 0:
+        if (
+            self.engine_config["hidu_config"]["is_hidu_enabled"]
+            and data["iteration"] != 0
+            and data["iteration"] % self.weight_analyzer.weight_importance_iterations == 0
+        ):
             self.weight_analyzer.calculator_importance_score.enable_calculation()
 
         with (
@@ -387,7 +394,9 @@ class TrainingWorker(Worker, DistProfilerExtension):
             Timer(name="train_batch", logger=None),
         ):
             if self.engine_config["hidu_config"]["is_hidu_enabled"]:
-                self.state_model_manager.hybrid_training_mode(self.engine.module, self.weight_analyzer.blocks_to_freeze, self.blocks_for_hebb)
+                self.state_model_manager.hybrid_training_mode(
+                    self.engine.module, self.weight_analyzer.blocks_to_freeze, self.blocks_for_hebb
+                )
 
             update_outputs = []
 
@@ -427,7 +436,11 @@ class TrainingWorker(Worker, DistProfilerExtension):
                 output = tu.get_tensordict(tensor_dict={}, non_tensor_dict={"metrics": metrics}).cpu()
             else:
                 output = None
-            if self.engine_config["hidu_config"]["is_hidu_enabled"] and data['iteration'] !=0 and data['iteration'] % self.weight_analyzer.weight_importance_iterations == 0:
+            if (
+                self.engine_config["hidu_config"]["is_hidu_enabled"]
+                and data["iteration"] != 0
+                and data["iteration"] % self.weight_analyzer.weight_importance_iterations == 0
+            ):
                 self.weight_analyzer.selection_step()
         return output
 

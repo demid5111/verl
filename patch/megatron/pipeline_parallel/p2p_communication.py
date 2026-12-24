@@ -1,16 +1,28 @@
 # Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# Copyright (c) 2025, NVIDIA CORPORATION. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 
-from typing import List, Optional, Tuple, Union
+from typing import Optional, Union
 
 import torch
 import torch.distributed as dist
-
 from megatron.core.model_parallel_config import ModelParallelConfig
 from megatron.core.utils import nvtx_decorator
 
 # Types
-Shape = Union[List[int], torch.Size]
+Shape = Union[list[int], torch.Size]
 
 
 def _batched_p2p_ops(
@@ -25,24 +37,16 @@ def _batched_p2p_ops(
 ):
     ops = []
     if tensor_send_prev is not None:
-        send_prev_op = torch.distributed.P2POp(
-            torch.distributed.isend, tensor_send_prev, prev_pipeline_rank, group
-        )
+        send_prev_op = torch.distributed.P2POp(torch.distributed.isend, tensor_send_prev, prev_pipeline_rank, group)
         ops.append(send_prev_op)
     if tensor_recv_prev is not None:
-        recv_prev_op = torch.distributed.P2POp(
-            torch.distributed.irecv, tensor_recv_prev, prev_pipeline_rank, group
-        )
+        recv_prev_op = torch.distributed.P2POp(torch.distributed.irecv, tensor_recv_prev, prev_pipeline_rank, group)
         ops.append(recv_prev_op)
     if tensor_send_next is not None:
-        send_next_op = torch.distributed.P2POp(
-            torch.distributed.isend, tensor_send_next, next_pipeline_rank, group
-        )
+        send_next_op = torch.distributed.P2POp(torch.distributed.isend, tensor_send_next, next_pipeline_rank, group)
         ops.append(send_next_op)
     if tensor_recv_next is not None:
-        recv_next_op = torch.distributed.P2POp(
-            torch.distributed.irecv, tensor_recv_next, next_pipeline_rank, group
-        )
+        recv_next_op = torch.distributed.P2POp(torch.distributed.irecv, tensor_recv_next, next_pipeline_rank, group)
         ops.append(recv_next_op)
     if len(ops) > 0:
         reqs = torch.distributed.batch_isend_irecv(ops)
@@ -63,7 +67,7 @@ def _p2p_ops(
 ):
     reqs = {}
     even_send_odd_recv_group = group
-    if group.size() == 2 and torch.distributed.get_backend(group) != 'ucc':
+    if group.size() == 2 and torch.distributed.get_backend(group) != "ucc":
         # Use the global process group for one of the two p2p communications
         # to allow the overlap of the independent communications.
         # Using the global process group is compatible because the pipeline-parallel
@@ -186,13 +190,9 @@ class P2PCommunicator:
         send_prev_shape_tensor = None
         send_next_shape_tensor = None
         if recv_prev:
-            recv_prev_shape_tensor = torch.empty(
-                (3,), device=torch.cuda.current_device(), dtype=torch.int64
-            )
+            recv_prev_shape_tensor = torch.empty((3,), device=torch.cuda.current_device(), dtype=torch.int64)
         if recv_next:
-            recv_next_shape_tensor = torch.empty(
-                (3,), device=torch.cuda.current_device(), dtype=torch.int64
-            )
+            recv_next_shape_tensor = torch.empty((3,), device=torch.cuda.current_device(), dtype=torch.int64)
         if tensor_send_prev is not None:
             send_prev_shape_tensor = torch.tensor(
                 tensor_send_prev.size(), device=torch.cuda.current_device(), dtype=torch.int64
@@ -260,7 +260,7 @@ class P2PCommunicator:
         recv_next: bool,
         tensor_shape: Shape,
         wait_on_reqs: bool = True,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Communicate tensors between stages. Used as helper method in other
         communication methods that are used in megatron/schedules.py.
 
@@ -305,11 +305,12 @@ class P2PCommunicator:
         else:
             recv_prev_shape = tensor_shape
             recv_next_shape = tensor_shape
+
         # !!! ORIGINAL CODE BELOW !!!
         # def create_tensor_recv_prev():
         # !!!!!! OUR CODE BELOW !!!!!
-        def create_tensor_recv_prev(requires_grad: bool = True): 
-        # !!!!!!!!!!!!!!!!!!!!!!!!!!!
+        def create_tensor_recv_prev(requires_grad: bool = True):
+            # !!!!!!!!!!!!!!!!!!!!!!!!!!!
             return torch.empty(
                 recv_prev_shape,
                 # !!! ORIGINAL CODE BELOW !!!
@@ -325,7 +326,7 @@ class P2PCommunicator:
         # def create_tensor_recv_next():
         # !!!!!! OUR CODE BELOW !!!!!
         def create_tensor_recv_next(requires_grad: bool = True):
-        # !!!!!!!!!!!!!!!!!!!!!!!!!!!   
+            # !!!!!!!!!!!!!!!!!!!!!!!!!!!
             return torch.empty(
                 recv_next_shape,
                 # !!! ORIGINAL CODE BELOW !!!
@@ -422,9 +423,7 @@ class P2PCommunicator:
         return tensor_recv_prev, tensor_recv_next, reqs
 
     @nvtx_decorator()
-    def recv_forward(
-        self, tensor_shapes, is_first_stage: bool
-    ) -> Union[torch.Tensor, list[torch.Tensor]]:
+    def recv_forward(self, tensor_shapes, is_first_stage: bool) -> torch.Tensor | list[torch.Tensor]:
         """Receive tensor from previous rank in pipeline (forward receive)."""
         unwrap_tensor_shapes = False
         if is_single_shape(tensor_shapes):
@@ -437,7 +436,7 @@ class P2PCommunicator:
                 input_tensor = None
             else:
                 if config.timers is not None:
-                    config.timers('forward-recv', log_level=2).start()
+                    config.timers("forward-recv", log_level=2).start()
                 input_tensor, _, _ = self._communicate(
                     tensor_send_next=None,
                     tensor_send_prev=None,
@@ -446,16 +445,14 @@ class P2PCommunicator:
                     tensor_shape=tensor_shape,
                 )
                 if config.timers is not None:
-                    config.timers('forward-recv').stop()
+                    config.timers("forward-recv").stop()
             input_tensors.append(input_tensor)
         if unwrap_tensor_shapes:
             return input_tensors[0]
         return input_tensors
 
     @nvtx_decorator()
-    def recv_backward(
-        self, tensor_shapes, is_last_stage: bool
-    ) -> Union[torch.Tensor, list[torch.Tensor]]:
+    def recv_backward(self, tensor_shapes, is_last_stage: bool) -> torch.Tensor | list[torch.Tensor]:
         """Receive tensor from next rank in pipeline (backward receive)."""
         unwrap_tensor_shapes = False
         if is_single_shape(tensor_shapes):
@@ -468,7 +465,7 @@ class P2PCommunicator:
                 output_tensor_grad = None
             else:
                 if config.timers is not None:
-                    config.timers('backward-recv', log_level=2).start()
+                    config.timers("backward-recv", log_level=2).start()
                 _, output_tensor_grad, _ = self._communicate(
                     tensor_send_next=None,
                     tensor_send_prev=None,
@@ -477,7 +474,7 @@ class P2PCommunicator:
                     tensor_shape=tensor_shape,
                 )
                 if config.timers is not None:
-                    config.timers('backward-recv').stop()
+                    config.timers("backward-recv").stop()
             output_tensor_grads.append(output_tensor_grad)
         if unwrap_tensor_shapes:
             return output_tensor_grads[0]
@@ -493,7 +490,7 @@ class P2PCommunicator:
         for output_tensor in output_tensors:
             if not is_last_stage:
                 if config.timers is not None:
-                    config.timers('forward-send', log_level=2).start()
+                    config.timers("forward-send", log_level=2).start()
                 self._communicate(
                     tensor_send_next=output_tensor,
                     tensor_send_prev=None,
@@ -502,7 +499,7 @@ class P2PCommunicator:
                     tensor_shape=None,
                 )
                 if config.timers is not None:
-                    config.timers('forward-send').stop()
+                    config.timers("forward-send").stop()
 
     @nvtx_decorator()
     def send_backward(self, input_tensor_grads, is_first_stage: bool) -> None:
@@ -513,7 +510,7 @@ class P2PCommunicator:
         for input_tensor_grad in input_tensor_grads:
             if not is_first_stage:
                 if config.timers is not None:
-                    config.timers('backward-send', log_level=2).start()
+                    config.timers("backward-send", log_level=2).start()
                 self._communicate(
                     tensor_send_next=None,
                     tensor_send_prev=input_tensor_grad,
@@ -522,12 +519,12 @@ class P2PCommunicator:
                     tensor_shape=None,
                 )
                 if config.timers is not None:
-                    config.timers('backward-send').stop()
+                    config.timers("backward-send").stop()
 
     @nvtx_decorator()
     def send_forward_recv_backward(
         self, output_tensors, tensor_shapes, is_last_stage: bool
-    ) -> Union[torch.Tensor, list[torch.Tensor]]:
+    ) -> torch.Tensor | list[torch.Tensor]:
         """Batched send and recv with next rank in pipeline."""
         config = self.config
         unwrap_output_tensors = False
@@ -537,12 +534,12 @@ class P2PCommunicator:
         if not isinstance(tensor_shapes, list):
             tensor_shapes = [tensor_shapes]
         output_tensor_grads = []
-        for output_tensor, tensor_shape in zip(output_tensors, tensor_shapes):
+        for output_tensor, tensor_shape in zip(output_tensors, tensor_shapes, strict=False):
             if is_last_stage:
                 output_tensor_grad = None
             else:
                 if config.timers is not None:
-                    config.timers('forward-send-backward-recv', log_level=2).start()
+                    config.timers("forward-send-backward-recv", log_level=2).start()
                 _, output_tensor_grad, _ = self._communicate(
                     tensor_send_next=output_tensor,
                     tensor_send_prev=None,
@@ -551,7 +548,7 @@ class P2PCommunicator:
                     tensor_shape=tensor_shape,
                 )
                 if config.timers is not None:
-                    config.timers('forward-send-backward-recv').stop()
+                    config.timers("forward-send-backward-recv").stop()
             output_tensor_grads.append(output_tensor_grad)
         if unwrap_output_tensors:
             return output_tensor_grads[0]
@@ -560,7 +557,7 @@ class P2PCommunicator:
     @nvtx_decorator()
     def send_backward_recv_forward(
         self, input_tensor_grads, tensor_shapes, is_first_stage: bool
-    ) -> Union[torch.Tensor, list[torch.Tensor]]:
+    ) -> torch.Tensor | list[torch.Tensor]:
         """Batched send and recv with previous rank in pipeline."""
         config = self.config
         unwrap_input_tensor_grads = False
@@ -570,12 +567,12 @@ class P2PCommunicator:
         if not isinstance(tensor_shapes, list):
             tensor_shapes = [tensor_shapes]
         input_tensors = []
-        for input_tensor_grad, tensor_shape in zip(input_tensor_grads, tensor_shapes):
+        for input_tensor_grad, tensor_shape in zip(input_tensor_grads, tensor_shapes, strict=False):
             if is_first_stage:
                 input_tensor = None
             else:
                 if config.timers is not None:
-                    config.timers('backward-send-forward-recv', log_level=2).start()
+                    config.timers("backward-send-forward-recv", log_level=2).start()
                 input_tensor, _, _ = self._communicate(
                     tensor_send_next=None,
                     tensor_send_prev=input_tensor_grad,
@@ -584,7 +581,7 @@ class P2PCommunicator:
                     tensor_shape=tensor_shape,
                 )
                 if config.timers is not None:
-                    config.timers('backward-send-forward-recv').stop()
+                    config.timers("backward-send-forward-recv").stop()
             input_tensors.append(input_tensor)
         if unwrap_input_tensor_grads:
             return input_tensors[0]
@@ -601,7 +598,7 @@ class P2PCommunicator:
         """Batched recv from previous rank and send to next rank in pipeline."""
         config = self.config
         if config.timers is not None:
-            config.timers('forward-send-forward-recv', log_level=2).start()
+            config.timers("forward-send-forward-recv", log_level=2).start()
         input_tensor, _, wait_handles = self._communicate(
             tensor_send_next=output_tensor,
             tensor_send_prev=None,
@@ -611,7 +608,7 @@ class P2PCommunicator:
             wait_on_reqs=(not overlap_p2p_comm),
         )
         if config.timers is not None:
-            config.timers('forward-send-forward-recv').stop()
+            config.timers("forward-send-forward-recv").stop()
         if overlap_p2p_comm:
             return input_tensor, wait_handles
         return input_tensor
@@ -627,7 +624,7 @@ class P2PCommunicator:
         """Batched recv from next rank and send to previous rank in pipeline."""
         config = self.config
         if config.timers is not None:
-            config.timers('backward-send-backward-recv', log_level=2).start()
+            config.timers("backward-send-backward-recv", log_level=2).start()
         _, output_tensor_grad, wait_handles = self._communicate(
             tensor_send_next=None,
             tensor_send_prev=input_tensor_grad,
@@ -637,7 +634,7 @@ class P2PCommunicator:
             wait_on_reqs=(not overlap_p2p_comm),
         )
         if config.timers is not None:
-            config.timers('backward-send-backward-recv').stop()
+            config.timers("backward-send-backward-recv").stop()
         if overlap_p2p_comm:
             return output_tensor_grad, wait_handles
         return output_tensor_grad
@@ -654,7 +651,7 @@ class P2PCommunicator:
         """Batched send and recv with previous and next ranks in pipeline."""
         config = self.config
         if config.timers is not None:
-            config.timers('forward-backward-send-forward-backward-recv', log_level=2).start()
+            config.timers("forward-backward-send-forward-backward-recv", log_level=2).start()
         input_tensor, output_tensor_grad, _ = self._communicate(
             tensor_send_next=output_tensor,
             tensor_send_prev=input_tensor_grad,
@@ -663,5 +660,5 @@ class P2PCommunicator:
             tensor_shape=tensor_shape,
         )
         if config.timers is not None:
-            config.timers('forward-backward-send-forward-backward-recv').stop()
+            config.timers("forward-backward-send-forward-backward-recv").stop()
         return input_tensor, output_tensor_grad

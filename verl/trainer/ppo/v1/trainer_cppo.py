@@ -1,36 +1,32 @@
+# Copyright 2026 Individual Contributor
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 import torch
 import transfer_queue as tq
 
-from verl.trainer.ppo.v1.trainer_base import register_trainer
 from verl.trainer.ppo.v1.trainer_sync import PPOTrainerSync
-from verl.utils.transferqueue_utils import KVBatchMeta
-
-import numpy as np 
-from tensordict import TensorDict
-from verl.protocol import DataProto
-
-from verl.trainer.ppo import core_algos
-from verl.trainer.ppo.trainer_utils import apply_kl_penalty
-from verl.trainer.ppo.v1.utils import compute_advantage_for_multi_trajectories
-from verl.trainer.distillation import is_distillation_enabled
-
 from verl.utils.debug import marked_timer
-from verl.utils.metric import reduce_metrics
-from verl.workers.utils.padding import response_to_nested
-from verl.utils.py_functional import rename_dict
+from verl.utils.transferqueue_utils import KVBatchMeta
 
 
 class CPPOTrainer(PPOTrainerSync):
     def _apply_cppo(self, batch: KVBatchMeta) -> KVBatchMeta:
         pruning_rate = self.config.algorithm.cppo.pruning_rate
-        data = tq.kv_batch_get(
-            keys = batch.keys,
-            partition_id = batch.partition_id,
-            select_fields=["adv_per_compl"]
-            )
+        data = tq.kv_batch_get(keys=batch.keys, partition_id=batch.partition_id, select_fields=["adv_per_compl"])
 
         retain_rate = 1 - pruning_rate
-        advantages = data['adv_per_compl']
+        advantages = data["adv_per_compl"]
 
         assert advantages.dim() == 1, "advantages must be a one-dimensional tensor"
 
@@ -41,23 +37,18 @@ class CPPOTrainer(PPOTrainerSync):
         adv_by_prompt = advantages.reshape(num_prompts, -1)
         scores_by_prompt = adv_by_prompt.abs()
 
-
         if self.config.algorithm.cppo.metric in ["largest", "smallest"]:
-            largest_flag = (
-                self.config.algorithm.cppo.metric == "largest"
-            )
+            largest_flag = self.config.algorithm.cppo.metric == "largest"
 
             local_indices = torch.topk(
-                scores_by_prompt,
-                k=k_per_prompt,
-                dim = 1,
-                largest = largest_flag,
-                sorted = False).indices
+                scores_by_prompt, k=k_per_prompt, dim=1, largest=largest_flag, sorted=False
+            ).indices
 
             local_indices = local_indices.sort(dim=1).values
 
             prompt_offsets = (
-                torch.arange(num_prompts, device = local_indices.device, dtype = local_indices.dtype)[:, None] * compl_per_prompt
+                torch.arange(num_prompts, device=local_indices.device, dtype=local_indices.dtype)[:, None]
+                * compl_per_prompt
             )
 
             indices = (local_indices + prompt_offsets).reshape(-1)
@@ -65,19 +56,10 @@ class CPPOTrainer(PPOTrainerSync):
             raise NotImplementedError
 
         indices = torch.sort(indices)[0]
-        selected_keys = [
-            batch.keys[i] for i in indices.tolist()
-        ]
-        selected_tags = [
-                batch.tags[i] for i in indices.tolist()
-        ]
+        selected_keys = [batch.keys[i] for i in indices.tolist()]
+        selected_tags = [batch.tags[i] for i in indices.tolist()]
 
-        return KVBatchMeta(
-            partition_id = batch.partition_id,
-            keys = selected_keys,
-            tags = selected_tags
-        )
-    
+        return KVBatchMeta(partition_id=batch.partition_id, keys=selected_keys, tags=selected_tags)
 
     def _step_once(self, metrics: dict, timing_raw: dict, sample_batch_size: int) -> KVBatchMeta:
         """Run a single local update: sample one mini-batch and perform the full PPO pipeline once."""

@@ -1,5 +1,7 @@
 # GRPO with Hebbian Importance-Driven Update (HIDU) and CPPO
 
+Last updated: 12/24/2026.
+
 ## Algorithm overview
 
 HIDU combines local learning with dynamic selection of Transformer blocks for training.
@@ -44,15 +46,15 @@ $$
 - `pruning_per_prompt` controls whether CPPO applies pruning separately to each prompt.
 
 ## Run the baseline
-Update the paths in `examples/grpo_trainer/run_qwen3_5_4b_megatron_local_baseline.sh`.
+Update the paths in `examples/grpo_trainer/run_qwen3_5_4b_baseline_megatron.sh`.
 
 ```bash
-bash examples/grpo_trainer/run_qwen3_5_4b_megatron_local_baseline.sh
+bash examples/grpo_trainer/run_qwen3_5_4b_baseline_megatron.sh
 ```
 
 ## Run HIDU + CPPO
-Update the paths in `examples/grpo_trainer/run_qwen3_5_4b_megatron_local_hidu_cppo.sh`.
+Update the paths in `examples/grpo_trainer/run_qwen3_5_4b_hidu_cppo_megatron.sh`.
 
 ```bash
-bash examples/grpo_trainer/run_qwen3_5_4b_megatron_local_hidu_cppo.sh
+bash examples/grpo_trainer/run_qwen3_5_4b_hidu_cppo_megatron.sh
 ```

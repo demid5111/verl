@@ -1,16 +1,30 @@
+# Copyright 2026 Individual Contributor
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Configure gradient and Hebbian updates for Megatron decoder layers."""
 
-from typing import List
 from verl.hidu.utils import get_model_layers
 
 
 class ModelStateManager:
     """Applies HiDU training modes to the first model chunk."""
 
-
     def hybrid_training_mode(
-            self, model, blocks_for_freeze: List[int],
-            blocks_for_hebb_update: List[int],
+        self,
+        model,
+        blocks_for_freeze: list[int],
+        blocks_for_hebb_update: list[int],
     ) -> None:
         """Configures the first model chunk in place before a training pass.
 
@@ -31,9 +45,7 @@ class ModelStateManager:
                 param.requires_grad = False
 
         for module in get_model_layers(model[0]):
-            if (
-                module.layer_number in blocks_for_hebb_update or module.layer_number in blocks_for_freeze
-            ):
+            if module.layer_number in blocks_for_hebb_update or module.layer_number in blocks_for_freeze:
                 module.eval()
                 for param in module.parameters():
                     param.requires_grad = False
@@ -42,7 +54,7 @@ class ModelStateManager:
                     module.layer_number in blocks_for_hebb_update and module.layer_number not in blocks_for_freeze
                 )
                 sub_module.checkpointing = (
-                    module.layer_number not in blocks_for_hebb_update  and module.layer_number not in blocks_for_freeze
+                    module.layer_number not in blocks_for_hebb_update and module.layer_number not in blocks_for_freeze
                 )
 
     def _freeze_embedding_layer(self, model) -> None:

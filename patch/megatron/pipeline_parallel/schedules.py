@@ -1,12 +1,23 @@
 # Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# Copyright (c) 2025, NVIDIA CORPORATION. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 import contextlib
 from functools import partial
-from typing import Callable, Iterator, List, Optional, Union
+from typing import Callable, Iterator, Optional, Union
 
 import torch
-from torch.autograd.variable import Variable
-
 from megatron.core import parallel_state
 from megatron.core.enums import ModelType
 from megatron.core.pipeline_parallel.fine_grained_activation_offload import (
@@ -31,6 +42,7 @@ from megatron.core.utils import (
     nvtx_range_pop,
     nvtx_range_push,
 )
+from torch.autograd.variable import Variable
 
 from .combined_1f1b import (
     combined_1f1b_schedule_for_interleaved_pipelining,
@@ -39,7 +51,7 @@ from .combined_1f1b import (
 from .hybrid_cp_schedule import hybrid_context_parallel_forward_backward
 
 # Types
-Shape = Union[List[int], torch.Size]
+Shape = Union[list[int], torch.Size]
 
 
 def get_forward_backward_func(pp_size: Optional[int] = None, vp_size: Optional[int] = None):
@@ -152,12 +164,12 @@ def get_forward_backward_func(pp_size: Optional[int] = None, vp_size: Optional[i
 
 
 def deallocate_output_tensor(out, deallocate_pipeline_outputs=False):
-    '''Pseudo-deallocate (i.e., set to scalar) the output tensor's '.data' field.
+    """Pseudo-deallocate (i.e., set to scalar) the output tensor's '.data' field.
 
     This method should be called right after the output tensor has been
     sent to the next pipeline stage. At this point, the output tensor is
     only useful for its '.grad_fn' field, and not its '.data'.
-    '''
+    """
     if (out is None) or (not deallocate_pipeline_outputs):
         return
     assert isinstance(out, torch.Tensor), "expected Tensor, found %s." % type(out).__name__
@@ -166,19 +178,17 @@ def deallocate_output_tensor(out, deallocate_pipeline_outputs=False):
 
 
 def custom_backward(output, grad_output):
-    '''Directly call C++ autograd engine.
+    """Directly call C++ autograd engine.
 
     To make the 'deallocate_output_tensor' (above) optimization work, the C++
     autograd engine must be called directly, bypassing Pytorch's
     torch.autograd.backward. Pytorch's 'backward' checks that the output and
     grad have the same shape, while C++'s 'backward' does not.
-    '''
+    """
 
     assert output.numel() == 1, "output should be pseudo-'freed' in schedule, to optimize memory"
     assert isinstance(output, torch.Tensor), "output == '%s'." % type(output).__name__
-    assert isinstance(grad_output, (torch.Tensor, type(None))), (
-        "grad_output == '%s'." % type(grad_output).__name__
-    )
+    assert isinstance(grad_output, (torch.Tensor, type(None))), "grad_output == '%s'." % type(grad_output).__name__
 
     # Handle scalar output
     if grad_output is None:
@@ -202,15 +212,13 @@ def set_current_microbatch(model, microbatch_id):
     decoder_exists = True
     model_with_decoder = None
     try:
-        model_with_decoder = get_attr_wrapped_model(
-            model, "decoder", allow_none=False, return_model_obj=True
-        )
+        model_with_decoder = get_attr_wrapped_model(model, "decoder", allow_none=False, return_model_obj=True)
     except RuntimeError:
         decoder_exists = False
     if decoder_exists and model_with_decoder is not None:
         for layer in model_with_decoder.decoder.layers:
             layer.current_microbatch = microbatch_id
-        if hasattr(model_with_decoder, 'mtp'):
+        if hasattr(model_with_decoder, "mtp"):
             for layer in model_with_decoder.mtp.layers:
                 layer.transformer_layer.current_microbatch = microbatch_id
 
@@ -233,20 +241,16 @@ def forward_step_calc_loss(
 
     model_vp_stage = getattr(model, "vp_stage", None)
     if vp_stage is not None and model_vp_stage is not None:
-        assert (
-            vp_stage == model_vp_stage
-        ), f"vp_stage ({vp_stage}) doesn't match model_vp_stage ({model_vp_stage})"
+        assert vp_stage == model_vp_stage, f"vp_stage ({vp_stage}) doesn't match model_vp_stage ({model_vp_stage})"
 
     if cp_group_size is None and is_last_stage is None:
         # fallback to parallel state
         cp_group_size = parallel_state.get_context_parallel_world_size()
-        is_last_stage = parallel_state.is_pipeline_last_stage(
-            ignore_virtual=False, vp_stage=vp_stage
-        )
+        is_last_stage = parallel_state.is_pipeline_last_stage(ignore_virtual=False, vp_stage=vp_stage)
     else:
-        assert (
-            cp_group_size is not None and is_last_stage is not None
-        ), "cp_group_size and is_last_stage must be provided"
+        assert cp_group_size is not None and is_last_stage is not None, (
+            "cp_group_size and is_last_stage must be provided"
+        )
 
     num_tokens = torch.tensor(0, dtype=torch.int)
     if is_last_stage:
@@ -273,12 +277,12 @@ def forward_step_calc_loss(
             forward_data_store.append(data)
 
     if config.timers is not None:
-        config.timers('forward-compute').stop()
+        config.timers("forward-compute").stop()
 
     # Set the loss scale for the auxiliary loss of the MoE layer.
     # Since we use a trick to do backward on the auxiliary loss, we need to set the scale
     # explicitly.
-    if hasattr(config, 'num_moe_experts') and config.num_moe_experts is not None:
+    if hasattr(config, "num_moe_experts") and config.num_moe_experts is not None:
         # Calculate the loss scale based on the grad_scale_func if available, else default to 1.
         loss_scale = (
             config.grad_scale_func(torch.ones(1, device=output_tensor.device))
@@ -292,7 +296,7 @@ def forward_step_calc_loss(
             MoEAuxLossAutoScaler.set_loss_scale(loss_scale * cp_group_size / num_microbatches)
 
     # Set the loss scale for Multi-Token Prediction (MTP) loss.
-    if hasattr(config, 'mtp_num_layers') and config.mtp_num_layers is not None:
+    if hasattr(config, "mtp_num_layers") and config.mtp_num_layers is not None:
         # Calculate the loss scale based on the grad_scale_func if available, else default to 1.
         loss_scale = (
             config.grad_scale_func(torch.ones(1, device=output_tensor.device))
@@ -396,12 +400,11 @@ def forward_step(
         Tensor or list[Tensor]: The output object(s) from the forward step.
         Tensor: The number of tokens.
     """
-    from megatron.core.transformer.multi_token_prediction import MTPLossAutoScaler
 
     if config.timers is not None:
-        config.timers('forward-compute', log_level=2).start()
+        config.timers("forward-compute", log_level=2).start()
 
-    if is_first_microbatch and hasattr(model, 'set_is_first_microbatch'):
+    if is_first_microbatch and hasattr(model, "set_is_first_microbatch"):
         model.set_is_first_microbatch()
     if current_microbatch is not None:
         set_current_microbatch(model, current_microbatch)
@@ -422,9 +425,7 @@ def forward_step(
         if checkpoint_activations_microbatch is None:
             output_tensor, loss_func = forward_step_func(data_iterator, model)
         else:
-            output_tensor, loss_func = forward_step_func(
-                data_iterator, model, checkpoint_activations_microbatch
-            )
+            output_tensor, loss_func = forward_step_func(data_iterator, model, checkpoint_activations_microbatch)
     output_tensor, num_tokens = forward_step_calc_loss(
         model,
         output_tensor,
@@ -457,7 +458,7 @@ def backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, c
     # connections.
 
     if config.timers is not None:
-        config.timers('backward-compute', log_level=2).start()
+        config.timers("backward-compute", log_level=2).start()
 
     # Retain the grad on the input_tensor.
     unwrap_input_tensor_grad = False
@@ -469,7 +470,7 @@ def backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, c
         # if x is not None:
         # !!!!!!!!!!! OUR CODE BELOW !!!!!!!!!
         if x is not None and x.requires_grad:
-        # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+            # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
             x.retain_grad()
 
     if not isinstance(output_tensor, list):
@@ -507,7 +508,7 @@ def backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, c
         input_tensor_grad = input_tensor_grad[0]
 
     if config.timers is not None:
-        config.timers('backward-compute').stop()
+        config.timers("backward-compute").stop()
 
     return input_tensor_grad
 
@@ -523,8 +524,8 @@ def check_first_val_step(first_val_step, forward_only, cond):
 def forward_backward_no_pipelining(
     *,
     forward_step_func,
-    data_iterator: Union[Iterator, List[Iterator]],
-    model: Union[torch.nn.Module, List[torch.nn.Module]],
+    data_iterator: Iterator | list[Iterator],
+    model: torch.nn.Module | list[torch.nn.Module],
     num_microbatches: int,
     seq_length: int,  # unused
     micro_batch_size: int,  # unused
@@ -556,39 +557,37 @@ def forward_backward_no_pipelining(
         )
 
     elif pg_collection is not None:
-        assert hasattr(pg_collection, 'tp')
-        assert hasattr(pg_collection, 'cp')
-        assert hasattr(pg_collection, 'embd'), (
+        assert hasattr(pg_collection, "tp")
+        assert hasattr(pg_collection, "cp")
+        assert hasattr(pg_collection, "embd"), (
             "pg_collection must have a embd. In previous version, it is used default "
             "`parallel_state.default_embedding_ranks` to create the process group. If you are "
             "using the default process group, please use `parallel_state.get_embedding_group()` "
             "to get the process group. If you don't need explicitly set it to None."
         )
-        assert hasattr(pg_collection, 'pos_embd'), (
+        assert hasattr(pg_collection, "pos_embd"), (
             "pg_collection must have a pos_embd. In previous version, it is used default "
             "`parallel_state.default_position_embedding_ranks` to create the process group. "
             "If you are using the default process group, "
             "please use `parallel_state.get_position_embedding_group()` "
             "to get the process group. If you don't need explicitly set it to None."
         )
-        assert hasattr(pg_collection, 'pp')
-        assert hasattr(pg_collection, 'dp_cp')
+        assert hasattr(pg_collection, "pp")
+        assert hasattr(pg_collection, "dp_cp")
 
     if isinstance(model, list):
         assert len(model) == 1, "non-pipeline-parallel schedule does not support model chunking"
         model = model[0]
     if isinstance(data_iterator, list):
-        assert (
-            len(data_iterator) == 1
-        ), "non-pipeline-parallel schedule does not support model chunking"
+        assert len(data_iterator) == 1, "non-pipeline-parallel schedule does not support model chunking"
         data_iterator = data_iterator[0]
-    assert (
-        adjust_tensor_shapes_fn is None
-    ), "adjust_tensor_shapes_fn is not supported for non-pipeline-parallel schedule"
+    assert adjust_tensor_shapes_fn is None, (
+        "adjust_tensor_shapes_fn is not supported for non-pipeline-parallel schedule"
+    )
 
     config = get_model_config(model)
     if config.timers is not None:
-        config.timers('forward-backward', log_level=1).start(barrier=config.barrier_with_L1_time)
+        config.timers("forward-backward", log_level=1).start(barrier=config.barrier_with_L1_time)
 
     no_sync_func = config.no_sync_func
     if no_sync_func is None:
@@ -653,9 +652,7 @@ def forward_backward_no_pipelining(
                 )
                 total_num_tokens += num_tokens
                 if not forward_only:
-                    backward_step(
-                        input_tensor, output_tensor, output_tensor_grad, model_type, config
-                    )
+                    backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, config)
         # Run computation for last microbatch out of context handler (want to
         # synchronize gradients).
         output_tensor, num_tokens = forward_step(
@@ -668,9 +665,7 @@ def forward_backward_no_pipelining(
             config,
             pg_collection.cp.size(),
             collect_non_loss_data,
-            is_first_microbatch=check_first_val_step(
-                first_val_step, forward_only, num_microbatches == 1
-            ),
+            is_first_microbatch=check_first_val_step(first_val_step, forward_only, num_microbatches == 1),
             current_microbatch=num_microbatches - 1,
         )
 
@@ -693,10 +688,10 @@ def forward_backward_no_pipelining(
         off_interface.reset()
 
     if config.timers is not None:
-        config.timers('forward-backward').stop()
+        config.timers("forward-backward").stop()
 
     if (
-        hasattr(config, 'cuda_graph_impl')
+        hasattr(config, "cuda_graph_impl")
         and config.cuda_graph_impl == "local"
         and CudaGraphScope.full_iteration not in config.cuda_graph_scope
     ):
@@ -710,11 +705,9 @@ def clear_embedding_activation_buffer(config, model, is_last_stage):
 
     if is_last_stage and config.defer_embedding_wgrad_compute:
         if isinstance(model, list):
-            embedding_module = get_attr_wrapped_model(
-                model[-1], 'post_process', return_model_obj=True
-            )
+            embedding_module = get_attr_wrapped_model(model[-1], "post_process", return_model_obj=True)
         else:
-            embedding_module = get_attr_wrapped_model(model, 'post_process', return_model_obj=True)
+            embedding_module = get_attr_wrapped_model(model, "post_process", return_model_obj=True)
 
         # Need to ensure no stray activations exists in this buffer
         embedding_module.embedding_activation_buffer.clear()
@@ -735,9 +728,7 @@ def finish_embedding_wgrad_compute(config, embedding_module, is_last_stage, tp_g
             else embedding_module.shared_embedding_or_output_weight()
         )
 
-        drain_embedding_wgrad_compute(
-            config, embedding_activation_buffer, grad_output_buffer, weight, tp_group
-        )
+        drain_embedding_wgrad_compute(config, embedding_activation_buffer, grad_output_buffer, weight, tp_group)
 
 
 def get_pp_rank_microbatches(
@@ -756,9 +747,7 @@ def get_pp_rank_microbatches(
     else:
         pipeline_parallel_size = parallel_state.get_pipeline_model_parallel_world_size()
         pipeline_parallel_rank = parallel_state.get_pipeline_model_parallel_rank()
-        virtual_pipeline_parallel_size = (
-            parallel_state.get_virtual_pipeline_model_parallel_world_size()
-        )
+        virtual_pipeline_parallel_size = parallel_state.get_virtual_pipeline_model_parallel_world_size()
 
     total_num_microbatches = num_microbatches * num_model_chunks
     are_all_microbatches_in_warmup = False
@@ -803,9 +792,7 @@ def get_pp_rank_microbatches(
 def get_schedule_table(num_microbatches, num_model_chunks, microbatch_group_size_per_vp_stage):
     """Get the schedule table for PP scheduling."""
     schedule_table = []
-    for min_microbatch_id_in_group in range(
-        0, num_microbatches, microbatch_group_size_per_vp_stage
-    ):
+    for min_microbatch_id_in_group in range(0, num_microbatches, microbatch_group_size_per_vp_stage):
         if min_microbatch_id_in_group + microbatch_group_size_per_vp_stage >= num_microbatches:
             # Construct schedule for the last microbatch group
             schedule_table.extend(
@@ -833,8 +820,8 @@ def get_schedule_table(num_microbatches, num_model_chunks, microbatch_group_size
 def forward_backward_pipelining_with_interleaving(
     *,
     forward_step_func,
-    data_iterator: Union[Iterator, List[Iterator]],
-    model: Union[torch.nn.Module, List[torch.nn.Module]],
+    data_iterator: Iterator | list[Iterator],
+    model: torch.nn.Module | list[torch.nn.Module],
     num_microbatches: int,
     seq_length: int,
     micro_batch_size: int,
@@ -863,9 +850,7 @@ def forward_backward_pipelining_with_interleaving(
 
     config = get_model_config(model[0])
     if p2p_communicator is None and pg_collection is None:
-        p2p_communicator = P2PCommunicator(
-            pp_group=parallel_state.get_pipeline_model_parallel_group(), config=config
-        )
+        p2p_communicator = P2PCommunicator(pp_group=parallel_state.get_pipeline_model_parallel_group(), config=config)
         tp_group = parallel_state.get_tensor_model_parallel_group()
         cp_group = parallel_state.get_context_parallel_group()
         embd_group = parallel_state.get_embedding_group(check_initialized=False)
@@ -885,43 +870,41 @@ def forward_backward_pipelining_with_interleaving(
     elif p2p_communicator is not None and pg_collection is not None:
         model_type = get_model_type(model[0])
         assert model_type != ModelType.encoder_and_decoder, (
-            "encoder PP stages not yet supported when passing custom process groups. "
-            "support coming soon!"
+            "encoder PP stages not yet supported when passing custom process groups. support coming soon!"
         )
-        assert hasattr(p2p_communicator, 'config'), "p2p_communicator must have a config"
-        assert hasattr(pg_collection, 'tp'), "pg_collection must have a tp_group"
-        assert hasattr(pg_collection, 'cp'), "pg_collection must have a cp_group"
-        assert hasattr(pg_collection, 'embd'), (
+        assert hasattr(p2p_communicator, "config"), "p2p_communicator must have a config"
+        assert hasattr(pg_collection, "tp"), "pg_collection must have a tp_group"
+        assert hasattr(pg_collection, "cp"), "pg_collection must have a cp_group"
+        assert hasattr(pg_collection, "embd"), (
             "pg_collection must have a embd. In previous version, it is used default "
             "`parallel_state.default_embedding_ranks` to create the process group. If you are "
             "using the default process group, please use `parallel_state.get_embedding_group()` "
             "to get the process group. If you don't need explicitly set it to None."
         )
-        assert hasattr(pg_collection, 'pos_embd'), (
+        assert hasattr(pg_collection, "pos_embd"), (
             "pg_collection must have a pos_embd. In previous version, it is used default "
             "`parallel_state.default_position_embedding_ranks` to create the process group."
             " If you are using the default process group, please use "
             "`parallel_state.get_position_embedding_group()` "
             "If you don't need pos_embd_group, you need to explicitly set it to None."
         )
-        assert hasattr(pg_collection, 'pp'), "pg_collection must have a pp_group"
-        assert hasattr(pg_collection, 'dp_cp'), "pg_collection must have a dp_cp_group"
+        assert hasattr(pg_collection, "pp"), "pg_collection must have a pp_group"
+        assert hasattr(pg_collection, "dp_cp"), "pg_collection must have a dp_cp_group"
         tp_group = pg_collection.tp
         cp_group = pg_collection.cp
     else:
         raise ValueError(
-            "Invalid combination of p2p_communicator, pg_collection"
-            " provide none or provide all the process groups"
+            "Invalid combination of p2p_communicator, pg_collection provide none or provide all the process groups"
         )
 
     assert isinstance(model, list), "interleaved pipeline parallelism expected model chunking"
     assert all(isinstance(chunk, torch.nn.Module) for chunk in model), "invalid model chunking"
-    assert isinstance(
-        data_iterator, list
-    ), "interleaved pipeline parallelism expected each model chunk to have a data iterator"
-    assert (
-        adjust_tensor_shapes_fn is None
-    ), "adjust_tensor_shapes_fn is not supported for interleaved pipeline parallelism"
+    assert isinstance(data_iterator, list), (
+        "interleaved pipeline parallelism expected each model chunk to have a data iterator"
+    )
+    assert adjust_tensor_shapes_fn is None, (
+        "adjust_tensor_shapes_fn is not supported for interleaved pipeline parallelism"
+    )
 
     if config.overlap_p2p_comm and config.batch_p2p_comm:
         raise ValueError("Can not use both overlap_p2p_comm and batch_p2p_comm")
@@ -929,12 +912,10 @@ def forward_backward_pipelining_with_interleaving(
     # Needed only when gradients are finalized in M-Core
     if config.finalize_model_grads_func is not None and not forward_only:
         # vp is ignored for clear_embedding_activation_buffer
-        embedding_module = clear_embedding_activation_buffer(
-            config, model, is_pp_last_stage(p2p_communicator.pp_group)
-        )
+        embedding_module = clear_embedding_activation_buffer(config, model, is_pp_last_stage(p2p_communicator.pp_group))
 
     if config.timers is not None:
-        config.timers('forward-backward', log_level=1).start(barrier=config.barrier_with_L1_time)
+        config.timers("forward-backward", log_level=1).start(barrier=config.barrier_with_L1_time)
 
     # Disable async grad reductions
     no_sync_func = config.no_sync_func
@@ -1002,8 +983,8 @@ def forward_backward_pipelining_with_interleaving(
         or config.microbatch_group_size_per_vp_stage < pipeline_parallel_size
     ):
         msg = (
-            'The number of contiguous micro-batches in a virtual pipeline stage'
-            f'should range in [PP={pipeline_parallel_size} , M={num_microbatches}]'
+            "The number of contiguous micro-batches in a virtual pipeline stage"
+            f"should range in [PP={pipeline_parallel_size} , M={num_microbatches}]"
         )
         raise ValueError(msg)
 
@@ -1011,12 +992,12 @@ def forward_backward_pipelining_with_interleaving(
     # the pipeline will have dependency bubbles.
     final_microbatch_group_size = num_microbatches % config.microbatch_group_size_per_vp_stage
     if 0 < final_microbatch_group_size < pipeline_parallel_size:
-        msg = 'The remainder of M (the total micro-batches) divided by N (number of '
-        msg += 'contiguous micro-batches in a virtual pipeline stage) should be 0, '
-        msg += 'or larger than or equal to the pipeline-parallel size, but it is '
-        msg += f'{final_microbatch_group_size}. '
-        msg += 'Otherwise, it introduces dependency bubbles in the pipeline '
-        msg += 'and reduces throughput.'
+        msg = "The remainder of M (the total micro-batches) divided by N (number of "
+        msg += "contiguous micro-batches in a virtual pipeline stage) should be 0, "
+        msg += "or larger than or equal to the pipeline-parallel size, but it is "
+        msg += f"{final_microbatch_group_size}. "
+        msg += "Otherwise, it introduces dependency bubbles in the pipeline "
+        msg += "and reduces throughput."
         raise RuntimeError(msg)
 
     model_type = get_model_type(model[0])
@@ -1067,9 +1048,7 @@ def forward_backward_pipelining_with_interleaving(
     # virtual_microbatch_id | 0 1 2 3 4 5 6 7 8 9
     # microbatch_id         | 0 1 2 0 1 2 3 4 3 4
     # model_chunk_id        | 0 0 0 1 1 1 0 0 1 1
-    schedule_table = get_schedule_table(
-        num_microbatches, len(model), config.microbatch_group_size_per_vp_stage
-    )
+    schedule_table = get_schedule_table(num_microbatches, len(model), config.microbatch_group_size_per_vp_stage)
 
     # Decouple individual lookup table for microbatch_id and model_chunk_id.
     # For example, the micro-batch table for PP2 N3M5 with VP2 is
@@ -1079,7 +1058,7 @@ def forward_backward_pipelining_with_interleaving(
     # virtual_microbatch_id | 0 1 2 3 4 5 6 7 8 9
     # model_chunk_id        | 0 0 0 1 1 1 0 0 1 1
     # Both tables are indexed with virtual_microbatch_id.
-    microbatch_id_table, model_chunk_id_table = zip(*schedule_table)
+    microbatch_id_table, model_chunk_id_table = zip(*schedule_table, strict=False)
 
     def get_model_chunk_id(virtual_microbatch_id, forward):
         """Helper method to get the model chunk ID given the iteration number."""
@@ -1131,9 +1110,7 @@ def forward_backward_pipelining_with_interleaving(
         recv = True
         # The leading pipeline stage is the first rank in fwd and the last rank in bwd.
         is_leading_pipeline_stage = (
-            is_pp_first_stage(p2p_communicator.pp_group)
-            if forward
-            else is_pp_last_stage(p2p_communicator.pp_group)
+            is_pp_first_stage(p2p_communicator.pp_group) if forward else is_pp_last_stage(p2p_communicator.pp_group)
         )
 
         last_model_chunk = (num_model_chunks - 1) if forward else 0
@@ -1154,9 +1131,7 @@ def forward_backward_pipelining_with_interleaving(
                 # Find the model chunk of the aligned microbatches in the ending stage.
                 # For example, microbatch 0 in the ending stage is aligned with microbatch 3
                 # in the leading stage.
-                next_model_chunk_id = get_model_chunk_id(
-                    virtual_microbatch_id - (pipeline_parallel_size - 1), forward
-                )
+                next_model_chunk_id = get_model_chunk_id(virtual_microbatch_id - (pipeline_parallel_size - 1), forward)
             # Last model chunk in the final stage does not produce tensors.
             if next_model_chunk_id == last_model_chunk:
                 recv = False
@@ -1180,17 +1155,12 @@ def forward_backward_pipelining_with_interleaving(
         # pipeline-parallel group.
         if config.param_sync_func is not None:
             param_sync_virtual_microbatch_id = virtual_microbatch_id + pipeline_parallel_rank
-            if (
-                param_sync_virtual_microbatch_id < total_num_microbatches
-                and is_first_microbatch_for_model_chunk(param_sync_virtual_microbatch_id)
+            if param_sync_virtual_microbatch_id < total_num_microbatches and is_first_microbatch_for_model_chunk(
+                param_sync_virtual_microbatch_id
             ):
-                param_sync_chunk_id = (
-                    get_model_chunk_id(param_sync_virtual_microbatch_id, forward=True) + 1
-                )
+                param_sync_chunk_id = get_model_chunk_id(param_sync_virtual_microbatch_id, forward=True) + 1
                 if 1 < param_sync_chunk_id < num_model_chunks:
-                    config.param_sync_func[param_sync_chunk_id](
-                        model[param_sync_chunk_id].parameters()
-                    )
+                    config.param_sync_func[param_sync_chunk_id](model[param_sync_chunk_id].parameters())
 
         # forward step
         if _is_vp_first_stage(vp_stage=model_chunk_id) and is_pp_first_stage(pp_group):
@@ -1227,9 +1197,7 @@ def forward_backward_pipelining_with_interleaving(
         model_chunk_id = get_model_chunk_id(virtual_microbatch_id, forward=True)
         microbatch_id = get_microbatch_id_in_model_chunk(virtual_microbatch_id, forward=True)
 
-        input_tensor = forward_step_helper_preprocess(
-            virtual_microbatch_id, model_chunk_id, microbatch_id
-        )
+        input_tensor = forward_step_helper_preprocess(virtual_microbatch_id, model_chunk_id, microbatch_id)
 
         output_tensor, num_tokens = forward_step(
             forward_step_func,
@@ -1259,9 +1227,7 @@ def forward_backward_pipelining_with_interleaving(
     def backward_step_helper_preprocess(virtual_microbatch_id, model_chunk_id):
         """Preprocess for backward_step_helper"""
         # launch grad synchronization (default)
-        if config.grad_sync_func is None and is_last_microbatch_for_model_chunk(
-            virtual_microbatch_id
-        ):
+        if config.grad_sync_func is None and is_last_microbatch_for_model_chunk(virtual_microbatch_id):
             enable_grad_sync()
             synchronized_model_chunks.add(model_chunk_id)
 
@@ -1287,9 +1253,7 @@ def forward_backward_pipelining_with_interleaving(
             if grad_sync_virtual_microbatch_id >= 0 and is_last_microbatch_for_model_chunk(
                 grad_sync_virtual_microbatch_id
             ):
-                grad_sync_chunk_id = get_model_chunk_id(
-                    grad_sync_virtual_microbatch_id, forward=False
-                )
+                grad_sync_chunk_id = get_model_chunk_id(grad_sync_virtual_microbatch_id, forward=False)
                 enable_grad_sync()
                 config.grad_sync_func[grad_sync_chunk_id](model[grad_sync_chunk_id].parameters())
                 synchronized_model_chunks.add(grad_sync_chunk_id)
@@ -1304,9 +1268,7 @@ def forward_backward_pipelining_with_interleaving(
             virtual_microbatch_id, model_chunk_id
         )
 
-        input_tensor_grad = backward_step(
-            input_tensor, output_tensor, output_tensor_grad, model_type, config
-        )
+        input_tensor_grad = backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, config)
 
         backward_step_helper_postprocess(virtual_microbatch_id)
 
@@ -1356,9 +1318,7 @@ def forward_backward_pipelining_with_interleaving(
                 forward_model_chunk_id = get_model_chunk_id(f_virtual_microbatch_id, forward=True)
                 if pre_forward is not None:
                     pre_forward()
-                forward_output_tensor = forward_step_helper(
-                    f_virtual_microbatch_id, checkpoint_activations_microbatch
-                )
+                forward_output_tensor = forward_step_helper(f_virtual_microbatch_id, checkpoint_activations_microbatch)
                 if post_forward is not None:
                     forward_output_tensor = post_forward(forward_output_tensor)
 
@@ -1373,20 +1333,14 @@ def forward_backward_pipelining_with_interleaving(
             return forward_output_tensor, backward_input_tensor_grad
 
     # ==============================main logic=========================================
-    _is_vp_first_stage = partial(
-        is_vp_first_stage, vp_size=config.virtual_pipeline_model_parallel_size
-    )
-    _is_vp_last_stage = partial(
-        is_vp_last_stage, vp_size=config.virtual_pipeline_model_parallel_size
-    )
+    _is_vp_first_stage = partial(is_vp_first_stage, vp_size=config.virtual_pipeline_model_parallel_size)
+    _is_vp_last_stage = partial(is_vp_last_stage, vp_size=config.virtual_pipeline_model_parallel_size)
     pp_group = p2p_communicator.pp_group
 
     # Run warmup forward passes.
     nvtx_range_push(suffix="warmup")
     input_tensors[0].append(
-        p2p_communicator.recv_forward(
-            tensor_shape, _is_vp_first_stage(vp_stage=0) and is_pp_first_stage(pp_group)
-        )
+        p2p_communicator.recv_forward(tensor_shape, _is_vp_first_stage(vp_stage=0) and is_pp_first_stage(pp_group))
     )
 
     fwd_wait_handles = None
@@ -1394,15 +1348,11 @@ def forward_backward_pipelining_with_interleaving(
     bwd_wait_handles = None
     bwd_wait_recv_handles = None
     if is_pp_first_stage(p2p_communicator.pp_group):
-        fwd_recv_buffer_size = (
-            config.microbatch_group_size_per_vp_stage - pipeline_parallel_size + 1
-        )
+        fwd_recv_buffer_size = config.microbatch_group_size_per_vp_stage - pipeline_parallel_size + 1
     else:
         fwd_recv_buffer_size = 1
     if is_pp_last_stage(p2p_communicator.pp_group):
-        bwd_recv_buffer_size = (
-            config.microbatch_group_size_per_vp_stage - pipeline_parallel_size + 1
-        )
+        bwd_recv_buffer_size = config.microbatch_group_size_per_vp_stage - pipeline_parallel_size + 1
     else:
         bwd_recv_buffer_size = 1
     fwd_recv_buffer = [None] * fwd_recv_buffer_size
@@ -1416,15 +1366,9 @@ def forward_backward_pipelining_with_interleaving(
         cur_model_chunk_id = get_model_chunk_id(k, forward=True)
 
         if config.overlap_p2p_comm_warmup_flush:
-            if (
-                not (
-                    _is_vp_first_stage(vp_stage=cur_model_chunk_id) and is_pp_first_stage(pp_group)
-                )
-                and k != 0
-            ):
+            if not (_is_vp_first_stage(vp_stage=cur_model_chunk_id) and is_pp_first_stage(pp_group)) and k != 0:
                 assert recv_prev_wait_handles, (
-                    f'pp rank {pipeline_parallel_rank}, iteration {k},'
-                    'should have registered recv handle'
+                    f"pp rank {pipeline_parallel_rank}, iteration {k},should have registered recv handle"
                 )
                 recv_prev_wait_handle = recv_prev_wait_handles.pop(0)
                 recv_prev_wait_handle.wait()
@@ -1437,9 +1381,7 @@ def forward_backward_pipelining_with_interleaving(
             recv_prev = False
 
         # Prefetch recv for iteration k+1 for non-first ranks.
-        if config.overlap_p2p_comm_warmup_flush and not is_pp_first_stage(
-            p2p_communicator.pp_group
-        ):
+        if config.overlap_p2p_comm_warmup_flush and not is_pp_first_stage(p2p_communicator.pp_group):
             fwd_recv_buffer[k % fwd_recv_buffer_size], fwd_wait_recv_handles = (
                 p2p_communicator.send_forward_recv_forward(
                     output_tensor=None,  # No output_tensor to send.
@@ -1455,8 +1397,7 @@ def forward_backward_pipelining_with_interleaving(
         # Decide to checkpoint all layers' activations of the current micro-batch.
         if max_outstanding_backprops is not None:
             checkpoint_activations_microbatch = (
-                k % max_outstanding_backprops
-                >= config.num_microbatches_with_partial_activation_checkpoints
+                k % max_outstanding_backprops >= config.num_microbatches_with_partial_activation_checkpoints
             )
         else:
             checkpoint_activations_microbatch = None
@@ -1483,14 +1424,12 @@ def forward_backward_pipelining_with_interleaving(
                 recv_next = True
                 if is_pp_last_stage(p2p_communicator.pp_group):
                     recv_next = False
-                (input_tensor, output_tensor_grad) = (
-                    p2p_communicator.send_forward_backward_recv_forward_backward(
-                        output_tensor,
-                        input_tensor_grad,
-                        recv_prev=recv_prev,
-                        recv_next=recv_next,
-                        tensor_shape=tensor_shape,
-                    )
+                (input_tensor, output_tensor_grad) = p2p_communicator.send_forward_backward_recv_forward_backward(
+                    output_tensor,
+                    input_tensor_grad,
+                    recv_prev=recv_prev,
+                    recv_next=recv_next,
+                    tensor_shape=tensor_shape,
                 )
                 output_tensor_grads[num_model_chunks - 1].append(output_tensor_grad)
             else:
@@ -1518,45 +1457,33 @@ def forward_backward_pipelining_with_interleaving(
             if send_next_wait_handle is not None:
                 send_next_wait_handle.wait()
             if fwd_wait_handles is not None:
-                send_next_wait_handle = (
-                    fwd_wait_handles.pop("send_next") if "send_next" in fwd_wait_handles else None
-                )
+                send_next_wait_handle = fwd_wait_handles.pop("send_next") if "send_next" in fwd_wait_handles else None
                 if "recv_prev" in fwd_wait_handles:
                     recv_prev_wait_handles.append(fwd_wait_handles.pop("recv_prev"))
 
             deallocate_output_tensor(output_tensor, config.deallocate_pipeline_outputs)
             if recv_prev:
-                input_tensors[next_forward_model_chunk_id].append(
-                    fwd_recv_buffer[k % fwd_recv_buffer_size]
-                )
+                input_tensors[next_forward_model_chunk_id].append(fwd_recv_buffer[k % fwd_recv_buffer_size])
                 fwd_recv_buffer[(k + 1) % fwd_recv_buffer_size] = None
 
         if config.overlap_p2p_comm:
-            if (
-                k == (num_warmup_microbatches - 1)
-                and not forward_only
-                and not are_all_microbatches_in_warmup
-            ):
+            if k == (num_warmup_microbatches - 1) and not forward_only and not are_all_microbatches_in_warmup:
                 input_tensor_grad = None
                 recv_next = True
                 if is_pp_last_stage(p2p_communicator.pp_group):
                     recv_next = False
 
-                (bwd_recv_buffer[-1], bwd_wait_handles) = (
-                    p2p_communicator.send_backward_recv_backward(
-                        input_tensor_grad,
-                        recv_next=recv_next,
-                        tensor_shape=tensor_shape,
-                        overlap_p2p_comm=True,
-                    )
+                (bwd_recv_buffer[-1], bwd_wait_handles) = p2p_communicator.send_backward_recv_backward(
+                    input_tensor_grad,
+                    recv_next=recv_next,
+                    tensor_shape=tensor_shape,
+                    overlap_p2p_comm=True,
                 )
                 if send_prev_wait_handle is not None:
                     send_prev_wait_handle.wait()
                 if bwd_wait_handles is not None:
                     send_prev_wait_handle = (
-                        bwd_wait_handles.pop("send_prev")
-                        if "send_prev" in bwd_wait_handles
-                        else None
+                        bwd_wait_handles.pop("send_prev") if "send_prev" in bwd_wait_handles else None
                     )
                     if "recv_next" in bwd_wait_handles:
                         recv_next_wait_handles.append(bwd_wait_handles.pop("recv_next"))
@@ -1574,15 +1501,13 @@ def forward_backward_pipelining_with_interleaving(
         # Decide to checkpoint all layers' activations of the current micro-batch.
         if max_outstanding_backprops is not None:
             checkpoint_activations_microbatch = (
-                forward_k % max_outstanding_backprops
-                >= config.num_microbatches_with_partial_activation_checkpoints
+                forward_k % max_outstanding_backprops >= config.num_microbatches_with_partial_activation_checkpoints
             )
         else:
             checkpoint_activations_microbatch = None
 
         cur_model_chunk_id = get_model_chunk_id(forward_k, forward=True)
         if config.overlap_p2p_comm:
-
             backward_k = k
 
             # Sync forward recv
@@ -1592,8 +1517,8 @@ def forward_backward_pipelining_with_interleaving(
                 if not (_is_vp_first_stage(vp_stage=vp_stage) and is_pp_first_stage(pp_group)):
                     if config.overlap_p2p_comm_warmup_flush:
                         assert recv_prev_wait_handles, (
-                            f'pp rank {pipeline_parallel_rank}, fwd iteration {forward_k}, '
-                            'should have registered recv handle'
+                            f"pp rank {pipeline_parallel_rank}, fwd iteration {forward_k}, "
+                            "should have registered recv handle"
                         )
                         recv_prev_wait_handle = recv_prev_wait_handles.pop(0)
                         recv_prev_wait_handle.wait()
@@ -1616,9 +1541,7 @@ def forward_backward_pipelining_with_interleaving(
                 if _is_vp_last_stage(vp_stage=vp_stage) and is_pp_last_stage(pp_group):
                     output_tensor = None
 
-                recv_prev, next_forward_model_chunk_id = recv_tensor_from_previous_stage(
-                    forward_k, forward=True
-                )
+                recv_prev, next_forward_model_chunk_id = recv_tensor_from_previous_stage(forward_k, forward=True)
 
                 # If last iteration, don't receive; we already received one extra
                 # before the start of the for loop.
@@ -1639,9 +1562,7 @@ def forward_backward_pipelining_with_interleaving(
                     send_next_wait_handle.wait()
                 if fwd_wait_handles is not None:
                     send_next_wait_handle = (
-                        fwd_wait_handles.pop("send_next")
-                        if "send_next" in fwd_wait_handles
-                        else None
+                        fwd_wait_handles.pop("send_next") if "send_next" in fwd_wait_handles else None
                     )
                     if "recv_prev" in fwd_wait_handles:
                         recv_prev_wait_handles.append(fwd_wait_handles.pop("recv_prev"))
@@ -1650,9 +1571,7 @@ def forward_backward_pipelining_with_interleaving(
                 # Put input_tensor and output_tensor_grad in data structures in the
                 # right location.
                 if recv_prev:
-                    input_tensors[next_forward_model_chunk_id].append(
-                        fwd_recv_buffer[forward_k % fwd_recv_buffer_size]
-                    )
+                    input_tensors[next_forward_model_chunk_id].append(fwd_recv_buffer[forward_k % fwd_recv_buffer_size])
                     fwd_recv_buffer[(forward_k + 1) % fwd_recv_buffer_size] = None
 
                 return output_tensor
@@ -1665,8 +1584,8 @@ def forward_backward_pipelining_with_interleaving(
                 if not (_is_vp_last_stage(vp_stage=vp_stage) and is_pp_last_stage(pp_group)):
                     if config.overlap_p2p_comm_warmup_flush:
                         assert recv_next_wait_handles, (
-                            f'pp rank {pipeline_parallel_rank}, bwd iteration {backward_k}, '
-                            'should have registered recv next handle'
+                            f"pp rank {pipeline_parallel_rank}, bwd iteration {backward_k}, "
+                            "should have registered recv next handle"
                         )
                         recv_next_wait_handle = recv_next_wait_handles.pop(0)
                         recv_next_wait_handle.wait()
@@ -1686,9 +1605,7 @@ def forward_backward_pipelining_with_interleaving(
                 if _is_vp_first_stage(vp_stage=vp_stage) and is_pp_first_stage(pp_group):
                     input_tensor_grad = None
 
-                recv_next, next_backward_model_chunk_id = recv_tensor_from_previous_stage(
-                    backward_k, forward=False
-                )
+                recv_next, next_backward_model_chunk_id = recv_tensor_from_previous_stage(backward_k, forward=False)
 
                 (bwd_recv_buffer[backward_k % bwd_recv_buffer_size], bwd_wait_handles) = (
                     p2p_communicator.send_backward_recv_backward(
@@ -1702,9 +1619,7 @@ def forward_backward_pipelining_with_interleaving(
                     send_prev_wait_handle.wait()
                 if bwd_wait_handles is not None:
                     send_prev_wait_handle = (
-                        bwd_wait_handles.pop("send_prev")
-                        if "send_prev" in bwd_wait_handles
-                        else None
+                        bwd_wait_handles.pop("send_prev") if "send_prev" in bwd_wait_handles else None
                     )
                     if "recv_next" in bwd_wait_handles:
                         recv_next_wait_handles.append(bwd_wait_handles.pop("recv_next"))
@@ -1749,13 +1664,9 @@ def forward_backward_pipelining_with_interleaving(
             if _is_vp_first_stage(vp_stage=backward_model_chunk_id) and is_pp_first_stage(pp_group):
                 input_tensor_grad = None
 
-            recv_prev, next_forward_model_chunk_id = recv_tensor_from_previous_stage(
-                forward_k, forward=True
-            )
+            recv_prev, next_forward_model_chunk_id = recv_tensor_from_previous_stage(forward_k, forward=True)
 
-            recv_next, next_backward_model_chunk_id = recv_tensor_from_previous_stage(
-                backward_k, forward=False
-            )
+            recv_next, next_backward_model_chunk_id = recv_tensor_from_previous_stage(backward_k, forward=False)
 
             # If last iteration, don't receive; we already received one extra
             # before the start of the for loop.
@@ -1763,14 +1674,12 @@ def forward_backward_pipelining_with_interleaving(
                 recv_prev = False
 
             # Communicate tensors.
-            (input_tensor, output_tensor_grad) = (
-                p2p_communicator.send_forward_backward_recv_forward_backward(
-                    output_tensor,
-                    input_tensor_grad,
-                    recv_prev=recv_prev,
-                    recv_next=recv_next,
-                    tensor_shape=tensor_shape,
-                )
+            (input_tensor, output_tensor_grad) = p2p_communicator.send_forward_backward_recv_forward_backward(
+                output_tensor,
+                input_tensor_grad,
+                recv_prev=recv_prev,
+                recv_next=recv_next,
+                tensor_shape=tensor_shape,
             )
             deallocate_output_tensor(output_tensor, config.deallocate_pipeline_outputs)
             # Put input_tensor and output_tensor_grad in data structures in the
@@ -1795,21 +1704,16 @@ def forward_backward_pipelining_with_interleaving(
             output_tensor_grads[num_model_chunks - 1].append(
                 p2p_communicator.recv_backward(
                     tensor_shape,
-                    is_last_stage=(
-                        _is_vp_last_stage(vp_stage=curr_vp_stage) and is_pp_last_stage(pp_group)
-                    ),
+                    is_last_stage=(_is_vp_last_stage(vp_stage=curr_vp_stage) and is_pp_last_stage(pp_group)),
                 )
             )
         for k in range(num_microbatches_remaining, total_num_microbatches):
             cur_model_chunk_id = get_model_chunk_id(k, forward=False)
-            if (
-                not (_is_vp_last_stage(vp_stage=cur_model_chunk_id) and is_pp_last_stage(pp_group))
-                and k != 0
-            ):
+            if not (_is_vp_last_stage(vp_stage=cur_model_chunk_id) and is_pp_last_stage(pp_group)) and k != 0:
                 if config.overlap_p2p_comm_warmup_flush:
                     assert recv_next_wait_handles, (
-                        f'pp rank {pipeline_parallel_rank}, backward iteration {k}, '
-                        'should have registered recv next handle'
+                        f"pp rank {pipeline_parallel_rank}, backward iteration {k}, "
+                        "should have registered recv next handle"
                     )
                     recv_next_wait_handle = recv_next_wait_handles.pop(0)
                     recv_next_wait_handle.wait()
@@ -1818,17 +1722,13 @@ def forward_backward_pipelining_with_interleaving(
                         recv_next_wait_handle = recv_next_wait_handles.pop(0)
                         recv_next_wait_handle.wait()
 
-            recv_next, next_backward_model_chunk_id = recv_tensor_from_previous_stage(
-                k, forward=False
-            )
+            recv_next, next_backward_model_chunk_id = recv_tensor_from_previous_stage(k, forward=False)
 
             if k == (total_num_microbatches - 1):
                 recv_next = False
 
             # Prefetch recv for backward iteration k+1 for non last ranks.
-            if config.overlap_p2p_comm_warmup_flush and not is_pp_last_stage(
-                p2p_communicator.pp_group
-            ):
+            if config.overlap_p2p_comm_warmup_flush and not is_pp_last_stage(p2p_communicator.pp_group):
                 bwd_recv_buffer[k % bwd_recv_buffer_size], bwd_wait_recv_handles = (
                     p2p_communicator.send_backward_recv_backward(
                         input_tensor_grad=None,  # No input_tensor_grad to send.
@@ -1869,16 +1769,12 @@ def forward_backward_pipelining_with_interleaving(
                     send_prev_wait_handle.wait()
                 if bwd_wait_handles is not None:
                     send_prev_wait_handle = (
-                        bwd_wait_handles.pop("send_prev")
-                        if "send_prev" in bwd_wait_handles
-                        else None
+                        bwd_wait_handles.pop("send_prev") if "send_prev" in bwd_wait_handles else None
                     )
                     if "recv_next" in bwd_wait_handles:
                         recv_next_wait_handles.append(bwd_wait_handles.pop("recv_next"))
                 if recv_next:
-                    output_tensor_grads[next_backward_model_chunk_id].append(
-                        bwd_recv_buffer[k % bwd_recv_buffer_size]
-                    )
+                    output_tensor_grads[next_backward_model_chunk_id].append(bwd_recv_buffer[k % bwd_recv_buffer_size])
                     bwd_recv_buffer[(k + 1) % bwd_recv_buffer_size] = None
 
             else:
@@ -1902,20 +1798,13 @@ def forward_backward_pipelining_with_interleaving(
     nvtx_range_pop(suffix="cooldown")
 
     nvtx_range_push(suffix="misc")
-    assert (
-        not recv_prev_wait_handles
-    ), 'recv_prev_wait_handles should be cleared at the end of a step'
-    assert (
-        not recv_next_wait_handles
-    ), 'recv_next_wait_handles should be cleared at the end of a step'
+    assert not recv_prev_wait_handles, "recv_prev_wait_handles should be cleared at the end of a step"
+    assert not recv_next_wait_handles, "recv_next_wait_handles should be cleared at the end of a step"
 
     if config.finalize_model_grads_func is not None and not forward_only:
-
         # If defer_embedding_wgrad_compute is enabled we need to do the
         # weight gradient GEMM's here.
-        finish_embedding_wgrad_compute(
-            config, embedding_module, is_pp_last_stage(p2p_communicator.pp_group), tp_group
-        )
+        finish_embedding_wgrad_compute(config, embedding_module, is_pp_last_stage(p2p_communicator.pp_group), tp_group)
 
         # Finalize model grads (perform full grad all-reduce / reduce-scatter for
         # data parallelism, layernorm all-reduce for sequence parallelism, and
@@ -1935,10 +1824,10 @@ def forward_backward_pipelining_with_interleaving(
         config.grad_sync_func, config.param_sync_func = grad_sync_func, param_sync_func
 
     if config.timers is not None:
-        config.timers('forward-backward').stop()
+        config.timers("forward-backward").stop()
 
     if (
-        hasattr(config, 'cuda_graph_impl')
+        hasattr(config, "cuda_graph_impl")
         and config.cuda_graph_impl == "local"
         and CudaGraphScope.full_iteration not in config.cuda_graph_scope
     ):
@@ -1977,8 +1866,8 @@ def get_tensor_shapes(
 def forward_backward_pipelining_without_interleaving(
     *,
     forward_step_func,
-    data_iterator: Union[Iterator, List[Iterator]],
-    model: Union[torch.nn.Module, List[torch.nn.Module]],
+    data_iterator: Iterator | list[Iterator],
+    model: torch.nn.Module | list[torch.nn.Module],
     num_microbatches: int,
     seq_length: int,
     micro_batch_size: int,
@@ -1995,26 +1884,18 @@ def forward_backward_pipelining_without_interleaving(
     stages. Returns dictionary with losses if the last stage, empty dict otherwise."""
 
     if isinstance(model, list):
-        assert (
-            len(model) == 1
-        ), "non-interleaved pipeline-parallel schedule does not support model chunking"
+        assert len(model) == 1, "non-interleaved pipeline-parallel schedule does not support model chunking"
         model = model[0]
     if isinstance(data_iterator, list):
-        assert (
-            len(data_iterator) == 1
-        ), "non-interleaved pipeline-parallel schedule does not support model chunking"
+        assert len(data_iterator) == 1, "non-interleaved pipeline-parallel schedule does not support model chunking"
         data_iterator = data_iterator[0]
 
     config = get_model_config(model)
     if config.overlap_p2p_comm:
-        raise ValueError(
-            "Non-interleaved pipeline parallelism does not support overlapping p2p communication"
-        )
+        raise ValueError("Non-interleaved pipeline parallelism does not support overlapping p2p communication")
 
     if p2p_communicator is None and pg_collection is None:
-        p2p_communicator = P2PCommunicator(
-            pp_group=parallel_state.get_pipeline_model_parallel_group(), config=config
-        )
+        p2p_communicator = P2PCommunicator(pp_group=parallel_state.get_pipeline_model_parallel_group(), config=config)
         tp_group = parallel_state.get_tensor_model_parallel_group()
         cp_group = parallel_state.get_context_parallel_group()
         embd_group = parallel_state.get_embedding_group(check_initialized=False)
@@ -2033,44 +1914,40 @@ def forward_backward_pipelining_without_interleaving(
     elif p2p_communicator is not None and pg_collection is not None:
         model_type = get_model_type(model)
         assert model_type != ModelType.encoder_and_decoder, (
-            "encoder PP stages not yet supported when passing custom process groups. "
-            "support coming soon!"
+            "encoder PP stages not yet supported when passing custom process groups. support coming soon!"
         )
-        assert hasattr(p2p_communicator, 'config'), "p2p_communicator must have a config"
-        assert hasattr(pg_collection, 'tp'), "pg_collection must have tp_group"
-        assert hasattr(pg_collection, 'cp'), "pg_collection must have cp_group"
-        assert hasattr(pg_collection, 'embd'), (
+        assert hasattr(p2p_communicator, "config"), "p2p_communicator must have a config"
+        assert hasattr(pg_collection, "tp"), "pg_collection must have tp_group"
+        assert hasattr(pg_collection, "cp"), "pg_collection must have cp_group"
+        assert hasattr(pg_collection, "embd"), (
             "pg_collection must have a embd. In previous version, it is used default "
             "`parallel_state.default_embedding_ranks` to create the process group. "
             " If you are using the default process group, please use "
             " `parallel_state.get_embedding_group()` "
             "If you don't need embd_group, you need to explicitly set it to None."
         )
-        assert hasattr(pg_collection, 'pos_embd'), (
+        assert hasattr(pg_collection, "pos_embd"), (
             "pg_collection must have a pos_embd. In previous version, it is used default "
             "`parallel_state.default_position_embedding_ranks` to create the process group. "
             " If you are using the default process group, please use  "
             " `parallel_state.get_position_embedding_group()` "
             "If you don't need pos_embd_group, you need to explicitly set it to None."
         )
-        assert hasattr(pg_collection, 'pp'), "pg_collection must have pp_group"
-        assert hasattr(pg_collection, 'dp_cp'), "pg_collection must have dp_cp_group"
+        assert hasattr(pg_collection, "pp"), "pg_collection must have pp_group"
+        assert hasattr(pg_collection, "dp_cp"), "pg_collection must have dp_cp_group"
         tp_group = pg_collection.tp
         cp_group = pg_collection.cp
     else:
         raise ValueError(
-            "Invalid combination of p2p_communicator, pg_collection "
-            "provide none or provide all the process groups"
+            "Invalid combination of p2p_communicator, pg_collection provide none or provide all the process groups"
         )
 
     # Needed only when gradients are finalized in M-Core
     if config.finalize_model_grads_func is not None and not forward_only:
-        embedding_module = clear_embedding_activation_buffer(
-            config, model, is_pp_last_stage(p2p_communicator.pp_group)
-        )
+        embedding_module = clear_embedding_activation_buffer(config, model, is_pp_last_stage(p2p_communicator.pp_group))
 
     if config.timers is not None:
-        config.timers('forward-backward', log_level=1).start(barrier=config.barrier_with_L1_time)
+        config.timers("forward-backward", log_level=1).start(barrier=config.barrier_with_L1_time)
 
     # Disable async grad reductions
     no_sync_func = config.no_sync_func
@@ -2095,9 +1972,7 @@ def forward_backward_pipelining_without_interleaving(
     disable_grad_sync()
 
     # Compute number of warmup microbatches.
-    num_warmup_microbatches = (
-        p2p_communicator.pp_group.size() - p2p_communicator.pp_group.rank() - 1
-    )
+    num_warmup_microbatches = p2p_communicator.pp_group.size() - p2p_communicator.pp_group.rank() - 1
     num_warmup_microbatches = min(num_warmup_microbatches, num_microbatches)
     num_microbatches_remaining = num_microbatches - num_warmup_microbatches
 
@@ -2133,9 +2008,7 @@ def forward_backward_pipelining_without_interleaving(
         cp_group=cp_group,
     )
     if adjust_tensor_shapes_fn is not None:
-        recv_tensor_shapes, send_tensor_shapes = adjust_tensor_shapes_fn(
-            recv_tensor_shapes, send_tensor_shapes
-        )
+        recv_tensor_shapes, send_tensor_shapes = adjust_tensor_shapes_fn(recv_tensor_shapes, send_tensor_shapes)
 
     # Input, output tensors only need to be saved when doing backward passes
     input_tensors = None
@@ -2154,9 +2027,9 @@ def forward_backward_pipelining_without_interleaving(
 
     is_stage_frozen = all(not p.requires_grad for p in model.parameters())
     status_current_stage = torch.tensor([0.0 if is_stage_frozen else 1.0], device="npu")
-    statuses_all_stages = torch.zeros(pp_size, device='npu')
-    torch.distributed.all_gather_into_tensor(statuses_all_stages, status_current_stage, group = pp_group)
-    needs_gradient_flow = any(statuses_all_stages[:pp_rank + 1].tolist())
+    statuses_all_stages = torch.zeros(pp_size, device="npu")
+    torch.distributed.all_gather_into_tensor(statuses_all_stages, status_current_stage, group=pp_group)
+    needs_gradient_flow = any(statuses_all_stages[: pp_rank + 1].tolist())
     is_prev_chain_trainable = any(statuses_all_stages[:pp_rank].tolist()) if pp_rank > 0 else False
     # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
@@ -2165,8 +2038,7 @@ def forward_backward_pipelining_without_interleaving(
         # Decide to checkpoint all layers' activations of the current micro-batch
         if max_outstanding_backprops is not None:
             checkpoint_activations_microbatch = (
-                i % max_outstanding_backprops
-                >= config.num_microbatches_with_partial_activation_checkpoints
+                i % max_outstanding_backprops >= config.num_microbatches_with_partial_activation_checkpoints
             )
         else:
             checkpoint_activations_microbatch = None
@@ -2175,9 +2047,7 @@ def forward_backward_pipelining_without_interleaving(
         p2p_communicator.config.requires_grad = is_prev_chain_trainable
         # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-        input_tensor = p2p_communicator.recv_forward(
-            recv_tensor_shapes, is_pp_first_stage(p2p_communicator.pp_group)
-        )
+        input_tensor = p2p_communicator.recv_forward(recv_tensor_shapes, is_pp_first_stage(p2p_communicator.pp_group))
         output_tensor, num_tokens = forward_step(
             forward_step_func,
             data_iterator,
@@ -2209,11 +2079,9 @@ def forward_backward_pipelining_without_interleaving(
     # receive this tensor here.
     if num_microbatches_remaining > 0:
         # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! ADD LINE BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-        p2p_communicator.config.requires_grad =  is_prev_chain_trainable
+        p2p_communicator.config.requires_grad = is_prev_chain_trainable
         # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-        input_tensor = p2p_communicator.recv_forward(
-            recv_tensor_shapes, is_pp_first_stage(p2p_communicator.pp_group)
-        )
+        input_tensor = p2p_communicator.recv_forward(recv_tensor_shapes, is_pp_first_stage(p2p_communicator.pp_group))
 
     # Run 1F1B in steady state.
     for i in range(num_microbatches_remaining):
@@ -2247,9 +2115,7 @@ def forward_backward_pipelining_without_interleaving(
         total_num_tokens += num_tokens
 
         if forward_only:
-            p2p_communicator.send_forward(
-                output_tensor, is_pp_last_stage(p2p_communicator.pp_group)
-            )
+            p2p_communicator.send_forward(output_tensor, is_pp_last_stage(p2p_communicator.pp_group))
             if not last_iteration:
                 input_tensor = p2p_communicator.recv_forward(
                     recv_tensor_shapes, is_pp_first_stage(p2p_communicator.pp_group)
@@ -2267,7 +2133,7 @@ def forward_backward_pipelining_without_interleaving(
                 )
             else:
                 p2p_communicator.config.requires_grad = False
-                p2p_communicator.send_forward(output_tensor,is_pp_last_stage(p2p_communicator.pp_group))
+                p2p_communicator.send_forward(output_tensor, is_pp_last_stage(p2p_communicator.pp_group))
                 output_tensor_grad = None
             # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
@@ -2287,9 +2153,7 @@ def forward_backward_pipelining_without_interleaving(
                 if config.grad_sync_func is None or rank == 0:
                     enable_grad_sync()
 
-            input_tensor_grad = backward_step(
-                input_tensor, output_tensor, output_tensor_grad, model_type, config
-            )
+            input_tensor_grad = backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, config)
 
             if last_iteration:
                 input_tensor = None
@@ -2300,9 +2164,7 @@ def forward_backward_pipelining_without_interleaving(
                 # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! OUR CODE BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
                 if is_prev_chain_trainable:
                     p2p_communicator.config.requires_grad = is_prev_chain_trainable
-                    p2p_communicator.send_backward(
-                        input_tensor_grad, is_pp_first_stage(p2p_communicator.pp_group)
-                    )
+                    p2p_communicator.send_backward(input_tensor_grad, is_pp_first_stage(p2p_communicator.pp_group))
                 # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
             else:
                 # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! ORIGINAL CODE BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -2328,7 +2190,6 @@ def forward_backward_pipelining_without_interleaving(
     # Run cooldown backward passes.
     if not forward_only:
         for i in range(num_warmup_microbatches):
-
             # Enable async grad reduction in the last backward pass
             # Note: If grad sync function is provided, only enable
             # async grad reduction in first pipeline stage. Other
@@ -2340,7 +2201,7 @@ def forward_backward_pipelining_without_interleaving(
 
             input_tensor = input_tensors.pop(0)
             output_tensor = output_tensors.pop(0)
-            
+
             # !!!!!!!!!!!!!!!!!!!!!!!!!!!! ORIGINAL CODE BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!
             # output_tensor_grad = p2p_communicator.recv_backward(
             #     send_tensor_shapes, is_pp_last_stage(p2p_communicator.pp_group)
@@ -2357,21 +2218,17 @@ def forward_backward_pipelining_without_interleaving(
             if output_tensor[0] is not None and output_tensor[0].requires_grad:
                 p2p_communicator.config.requires_grad = True
                 output_tensor_grad = p2p_communicator.recv_backward(
-                                send_tensor_shapes, is_pp_last_stage(p2p_communicator.pp_group)
-                            )
+                    send_tensor_shapes, is_pp_last_stage(p2p_communicator.pp_group)
+                )
             else:
                 p2p_communicator.config.requires_grad = False
                 output_tensor_grad = None
-            
-            input_tensor_grad = backward_step(
-                input_tensor, output_tensor, output_tensor_grad, model_type, config
-            )
+
+            input_tensor_grad = backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, config)
 
             if input_tensor[0] is not None and input_tensor[0].requires_grad:
                 p2p_communicator.config.requires_grad = True
-                p2p_communicator.send_backward(
-                    input_tensor_grad, is_pp_first_stage(p2p_communicator.pp_group)
-                )
+                p2p_communicator.send_backward(input_tensor_grad, is_pp_first_stage(p2p_communicator.pp_group))
 
         # Launch any remaining grad reductions.
         if no_sync_context is not None:
@@ -2385,15 +2242,11 @@ def forward_backward_pipelining_without_interleaving(
                 if params_with_grad:
                     config.grad_sync_func(params_with_grad)
             # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-            
 
     if config.finalize_model_grads_func is not None and not forward_only:
-
         # If defer_embedding_wgrad_compute is enabled we need to do the
         # weight gradient GEMM's here.
-        finish_embedding_wgrad_compute(
-            config, embedding_module, is_pp_last_stage(p2p_communicator.pp_group), tp_group
-        )
+        finish_embedding_wgrad_compute(config, embedding_module, is_pp_last_stage(p2p_communicator.pp_group), tp_group)
 
         # Finalize model grads (perform full grad all-reduce / reduce-scatter for
         # data parallelism, layernorm all-reduce for sequence parallelism, and
@@ -2409,10 +2262,10 @@ def forward_backward_pipelining_without_interleaving(
         off_interface.reset()
 
     if config.timers is not None:
-        config.timers('forward-backward').stop()
+        config.timers("forward-backward").stop()
 
     if (
-        hasattr(config, 'cuda_graph_impl')
+        hasattr(config, "cuda_graph_impl")
         and config.cuda_graph_impl == "local"
         and CudaGraphScope.full_iteration not in config.cuda_graph_scope
     ):

@@ -34,6 +34,7 @@ from verl.trainer.ppo.v1.trainer_cppo import CPPOTrainer
 from verl.trainer.utils.config import validate_config
 from verl.utils.distributed.device import auto_set_device, is_cuda_available
 from verl.utils.logger import configure_verl_logging
+
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "INFO"))
 

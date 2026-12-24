@@ -1,18 +1,30 @@
-# Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+# Copyright (c) 2025 Huawei Technologies Co., Ltd. All Rights Reserved.
 # Copyright (c) 2024, NVIDIA CORPORATION. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 from functools import wraps
 from typing import Optional
 
-from torch import Tensor
-
-from megatron.core import tensor_parallel, parallel_state, mpu
+from megatron.core import mpu, parallel_state, tensor_parallel
 from megatron.core.packed_seq_params import PackedSeqParams
 from mindspeed.core.memory.adaptive_memory.adaptive_memory_swap_manager import SwapManager as AdaptiveMemorySwapManager
 from mindspeed.core.memory.adaptive_recomputing.swap_manager import SwapManager as AdaptiveRecomputingSwapManager
+from torch import Tensor
 
 
 def swap_out_by_size(size):
     from megatron.training import get_args
+
     args = get_args()
     if args.adaptive_memory_optimization:
         return AdaptiveMemorySwapManager().swap_out_by_size(size)
@@ -22,28 +34,30 @@ def swap_out_by_size(size):
 
 def linear_forward_main_grad_wrapper(forward_func):
     @wraps(forward_func)
-    def linear_forward_main_grad(ctx,
-                                 inputs,
-                                 weight,
-                                 bias,
-                                 gradient_accumulation_fusion,
-                                 allreduce_dgrad,
-                                 sequence_parallel,
-                                 grad_output_buffer,
-                                 wgrad_deferral_limit,
-                                 tp_group,
-                                 ):
-        output = forward_func(ctx,
-                              inputs,
-                              weight,
-                              bias,
-                              gradient_accumulation_fusion,
-                              allreduce_dgrad,
-                              sequence_parallel,
-                              grad_output_buffer,
-                              wgrad_deferral_limit,
-                              tp_group,
-                              )
+    def linear_forward_main_grad(
+        ctx,
+        inputs,
+        weight,
+        bias,
+        gradient_accumulation_fusion,
+        allreduce_dgrad,
+        sequence_parallel,
+        grad_output_buffer,
+        wgrad_deferral_limit,
+        tp_group,
+    ):
+        output = forward_func(
+            ctx,
+            inputs,
+            weight,
+            bias,
+            gradient_accumulation_fusion,
+            allreduce_dgrad,
+            sequence_parallel,
+            grad_output_buffer,
+            wgrad_deferral_limit,
+            tp_group,
+        )
         ctx.weight = weight
         return output
 
@@ -55,12 +69,13 @@ def linear_backward_main_grad_wrapper(backward_func):
     def linear_backward_main_grad(ctx, grad_output):
         class NewCtx:
             pass
+
         new_ctx = NewCtx()
         inputs, _ = ctx.saved_tensors
         for key in dir(ctx):
-            if key == 'saved_tensors':
-                setattr(new_ctx, 'saved_tensors', (inputs, ctx.weight))
-            elif key.startswith('__') or key == 'saved_variables':
+            if key == "saved_tensors":
+                new_ctx.saved_tensors = inputs, ctx.weight
+            elif key.startswith("__") or key == "saved_variables":
                 continue
             else:
                 try:
@@ -74,26 +89,26 @@ def linear_backward_main_grad_wrapper(backward_func):
 
 
 def transformer_block_checkpointed_forward(
-        self,
-        hidden_states: Tensor,
-        attention_mask: Tensor,
-        context: Tensor,
-        context_mask: Tensor,
-        rotary_pos_emb: Tensor,
-        attention_bias: Tensor,
-        packed_seq_params: PackedSeqParams,
-        use_inner_quantization_context: bool,
-        padding_mask: Optional[Tensor] = None,
+    self,
+    hidden_states: Tensor,
+    attention_mask: Tensor,
+    context: Tensor,
+    context_mask: Tensor,
+    rotary_pos_emb: Tensor,
+    attention_bias: Tensor,
+    packed_seq_params: PackedSeqParams,
+    use_inner_quantization_context: bool,
+    padding_mask: Optional[Tensor] = None,
 ):
     """Forward method with activation checkpointing."""
 
     def custom(start: int, end: int):
         def custom_forward(
-                hidden_states,
-                attention_mask,
-                context,
-                context_mask,
-                rotary_pos_emb,
+            hidden_states,
+            attention_mask,
+            context,
+            context_mask,
+            rotary_pos_emb,
         ):
             for index in range(start, end):
                 layer = self._get_layer(index)
@@ -140,11 +155,11 @@ def transformer_block_checkpointed_forward(
     # Checkpoint the input activation of only a set number of individual
     # Transformer layers and skip the rest.
     # A method fully use the device memory removing redundant re-computation.
-    if self.config.recompute_method == 'uniform':
+    if self.config.recompute_method == "uniform":
         # Uniformly divide the total number of Transformer layers and
         # checkpoint the input activation of each divided chunk.
         # A method to further reduce memory usage reducing checkpoints.
-        if not getattr(self.config, 'swap_attention', False):
+        if not getattr(self.config, "swap_attention", False):
             layer_idx = 0
             while layer_idx < self.num_layers_per_pipeline_rank:
                 hidden_states = checkpoint_handler(custom(layer_idx, layer_idx + 1))
@@ -159,12 +174,12 @@ def transformer_block_checkpointed_forward(
                     context_mask,
                     rotary_pos_emb,
                 )
-    elif self.config.recompute_method == 'block':
+    elif self.config.recompute_method == "block":
         vpp_rank = mpu.get_virtual_pipeline_model_parallel_rank()
         vpp_size = self.config.virtual_pipeline_model_parallel_size
-        if vpp_rank is None or not getattr(self.config, 'enable_recompute_layers_per_pp_rank', False):
+        if vpp_rank is None or not getattr(self.config, "enable_recompute_layers_per_pp_rank", False):
             vpp_rank = 0
-        if vpp_size is None or not getattr(self.config, 'enable_recompute_layers_per_pp_rank', False):
+        if vpp_size is None or not getattr(self.config, "enable_recompute_layers_per_pp_rank", False):
             vpp_size = 1
         for layer_idx in range(self.num_layers_per_pipeline_rank):
             # The number of layers each pipeline rank recomputes is self.recompute_num_layers.
@@ -178,7 +193,12 @@ def transformer_block_checkpointed_forward(
             # With self.recompute_num_layers = 3, we will recompute layers 0,1,4 for stage 0, and 2,3,6 for stage 1.
             # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! ADD LINES BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
             for module in self.layers:
-                if module.layer_number == layer_idx + parallel_state.get_pipeline_model_parallel_rank() * self.num_layers_per_pipeline_rank + 1:
+                if (
+                    module.layer_number
+                    == layer_idx
+                    + parallel_state.get_pipeline_model_parallel_rank() * self.num_layers_per_pipeline_rank
+                    + 1
+                ):
                     if hasattr(module, "checkpointing"):
                         self.checkpointing_check = module.checkpointing
                     else:
@@ -186,21 +206,25 @@ def transformer_block_checkpointed_forward(
                     break
             if self.checkpointing_check:
                 hidden_states.requires_grad_(True)
+
             # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
             def should_recompute():
                 # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! ADD LINES BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
                 if self.checkpointing_check is not None and not self.checkpointing_check:
                     return False
                 # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-                if getattr(self.config, 'reduce_recompute_for_last_chunk', False):
+                if getattr(self.config, "reduce_recompute_for_last_chunk", False):
+
                     def is_last_layer():
                         return (layer_idx == self.num_layers_per_pipeline_rank - 1) and mpu.is_pipeline_last_stage()
 
-                    return ((layer_idx * vpp_size + vpp_rank) < self.config.recompute_num_layers) and not is_last_layer()
+                    return (
+                        (layer_idx * vpp_size + vpp_rank) < self.config.recompute_num_layers
+                    ) and not is_last_layer()
                 else:
                     return (layer_idx * vpp_size + vpp_rank) < self.config.recompute_num_layers
 
-            if should_recompute() and not getattr(self.config, 'swap_attention', False):
+            if should_recompute() and not getattr(self.config, "swap_attention", False):
                 hidden_states, context = checkpoint_handler(custom(layer_idx, layer_idx + 1))
             else:
                 hidden_states, context = custom(layer_idx, layer_idx + 1)(

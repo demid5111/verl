@@ -1,4 +1,4 @@
-# Copyright (c) 2025, NVIDIA CORPORATION.  All rights reserved.
+# Copyright (c) 2025, NVIDIA CORPORATION. All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,10 +19,10 @@ Copied from https://github.com/Thaurun/mbridge/blob/4462d1e284626d2ed9d3e3e
 """
 
 from contextlib import nullcontext
-from typing import Optional, Union
+from typing import Optional
 
 import torch
-from megatron.core import tensor_parallel, parallel_state
+from megatron.core import tensor_parallel
 from megatron.core.dist_checkpointing.mapping import ShardedStateDict
 from megatron.core.dist_checkpointing.utils import replace_prefix_for_sharding
 from megatron.core.enums import Fp8Recipe
@@ -36,7 +36,6 @@ from megatron.core.transformer.transformer_layer import get_transformer_layer_of
 from megatron.core.transformer.utils import sharded_state_dict_default
 from megatron.core.utils import WrappedTensor, deprecate_inference_params, make_viewless_tensor
 from torch import Tensor, nn
-
 
 try:
     import transformer_engine.pytorch as te  # noqa: F401 # pylint: disable=unused-import
@@ -61,7 +60,7 @@ class Qwen3VLVisionTransformerBlock(TransformerBlock):
     def __init__(
         self,
         config: Qwen3VLTransformerConfig,
-        spec: Union[TransformerBlockSubmodules, ModuleSpec],
+        spec: TransformerBlockSubmodules | ModuleSpec,
         post_layer_norm: bool = True,
         pre_process: bool = True,
         post_process: bool = True,
@@ -117,9 +116,7 @@ class Qwen3VLVisionTransformerBlock(TransformerBlock):
                 for index in range(start, end):
                     layer = self._get_layer(index)
                     inner_fp8_context = (
-                        get_fp8_context(self.config, layer.layer_number - 1)
-                        if use_inner_fp8_context
-                        else nullcontext()
+                        get_fp8_context(self.config, layer.layer_number - 1) if use_inner_fp8_context else nullcontext()
                     )
                     with inner_fp8_context:
                         hidden_states, context = layer(
@@ -216,7 +213,7 @@ class Qwen3VLVisionTransformerBlock(TransformerBlock):
 
     def forward(
         self,
-        hidden_states: Union[Tensor, WrappedTensor],
+        hidden_states: Tensor | WrappedTensor,
         attention_mask: Optional[Tensor],
         context: Optional[Tensor] = None,
         context_mask: Optional[Tensor] = None,
@@ -317,9 +314,7 @@ class Qwen3VLVisionTransformerBlock(TransformerBlock):
                 deepstack_feature_lists = []
                 for l_no, layer in enumerate(self.layers):
                     inner_fp8_context = (
-                        get_fp8_context(self.config, layer.layer_number - 1)
-                        if use_inner_fp8_context
-                        else nullcontext()
+                        get_fp8_context(self.config, layer.layer_number - 1) if use_inner_fp8_context else nullcontext()
                     )
                     assert l_no == layer.layer_number - 1
                     with self.offload_context, inner_fp8_context:
@@ -447,7 +442,7 @@ class Qwen3VLTransformerBlock(TransformerBlock):
     def __init__(
         self,
         config: Qwen3VLTransformerConfig,
-        spec: Union[TransformerBlockSubmodules, ModuleSpec],
+        spec: TransformerBlockSubmodules | ModuleSpec,
         post_layer_norm: bool = True,
         pre_process: bool = True,
         post_process: bool = True,
@@ -500,9 +495,7 @@ class Qwen3VLTransformerBlock(TransformerBlock):
                 for index in range(start, end):
                     layer = self._get_layer(index)
                     inner_fp8_context = (
-                        get_fp8_context(self.config, layer.layer_number - 1)
-                        if use_inner_fp8_context
-                        else nullcontext()
+                        get_fp8_context(self.config, layer.layer_number - 1) if use_inner_fp8_context else nullcontext()
                     )
                     with inner_fp8_context:
                         hidden_states, context = layer(
@@ -607,12 +600,12 @@ class Qwen3VLTransformerBlock(TransformerBlock):
                     should_recompute = False
                 else:
                     should_recompute = (
-                        layer_idx >= recompute_skip_num_layers 
+                        layer_idx >= recompute_skip_num_layers
                         and layer_idx < self.config.recompute_num_layers + recompute_skip_num_layers
                     )
                 if should_recompute:
                     hidden_states.requires_grad_(True)
-                    hidden_states,context = checkpoint_handler(custom(layer_idx, layer_idx + 1))
+                    hidden_states, context = checkpoint_handler(custom(layer_idx, layer_idx + 1))
                 else:
                     hidden_states, context = custom(layer_idx, layer_idx + 1)(
                         hidden_states,
@@ -631,7 +624,7 @@ class Qwen3VLTransformerBlock(TransformerBlock):
 
     def forward(
         self,
-        hidden_states: Union[Tensor, WrappedTensor],
+        hidden_states: Tensor | WrappedTensor,
         attention_mask: Optional[Tensor],
         context: Optional[Tensor] = None,
         context_mask: Optional[Tensor] = None,
@@ -740,9 +733,7 @@ class Qwen3VLTransformerBlock(TransformerBlock):
             else:
                 for l_no, layer in enumerate(self.layers):
                     inner_fp8_context = (
-                        get_fp8_context(self.config, layer.layer_number - 1)
-                        if use_inner_fp8_context
-                        else nullcontext()
+                        get_fp8_context(self.config, layer.layer_number - 1) if use_inner_fp8_context else nullcontext()
                     )
                     with self.offload_context, inner_fp8_context:
                         hidden_states, context = layer(

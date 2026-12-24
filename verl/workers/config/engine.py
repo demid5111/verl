@@ -167,6 +167,7 @@ class QATEngineConfig(BaseConfig):
     group_size: int = 16
     ignore_patterns: list[str] = field(default_factory=lambda: ["lm_head", "embed_tokens", "re:.*mlp.gate$"])
 
+
 @dataclass
 class HIDUEngineConfig(BaseConfig):
     """Configures HiDU block selection and Hebbian updates for Megatron.
@@ -186,6 +187,7 @@ class HIDUEngineConfig(BaseConfig):
     num_hidden_layers: int = 28
     top_p: Optional[float] = None
     is_hidu_enabled: bool = False
+
 
 @dataclass
 class McoreEngineConfig(EngineConfig):
