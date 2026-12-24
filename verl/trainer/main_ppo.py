@@ -30,6 +30,7 @@ from verl.trainer.constants_ppo import (
     get_ppo_ray_runtime_env,
 )
 from verl.trainer.ppo.utils import need_critic, need_reference_policy
+from verl.trainer.ppo.v1.trainer_cppo import CPPOTrainer
 from verl.trainer.utils.config import validate_config
 from verl.utils.distributed.device import auto_set_device, is_cuda_available
 from verl.utils.logger import configure_verl_logging
@@ -171,7 +172,10 @@ class TaskRunnerV1:
 
         from verl.trainer.ppo.v1 import get_trainer_cls
 
-        trainer_cls = get_trainer_cls(config.trainer.v1.trainer_mode)
+        if config.algorithm.get("cppo", False):
+            trainer_cls = CPPOTrainer
+        else:
+            trainer_cls = get_trainer_cls(config.trainer.v1.trainer_mode)
 
         config.transfer_queue.enable = True
         pprint(OmegaConf.to_container(config, resolve=True))

@@ -213,7 +213,8 @@ def compute_advantage_for_multi_trajectories(
     # scatter final scores to all rows in batch data
     scores = final_scores[row_to_local_index]
     scores = scores.unsqueeze(-1) * data.batch["response_mask"]
-
+    adv_per_compl = final_data.batch["adv_per_compl"][row_to_local_index]
     data.batch["advantages"] = scores
     data.batch["returns"] = scores
+    data.batch["adv_per_compl"] = adv_per_compl
     return data

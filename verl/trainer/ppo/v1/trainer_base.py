@@ -2041,6 +2041,8 @@ class PPOTrainer(ABC):
             # Engines read the token-mean denominator from loss_mask: keep it in sync with the
             # RS-filtered response_mask (same sequence offsets).
             output["loss_mask"] = output["response_mask"]
+        if "adv_per_compl" in data.batch:
+            output["adv_per_compl"] = data.batch["adv_per_compl"]
         output = TensorDict(output, batch_size=len(batch))
 
         return tq.kv_batch_put(keys=batch.keys, partition_id=batch.partition_id, fields=output)
@@ -2093,6 +2095,7 @@ class PPOTrainer(ABC):
             "score_centering": score_centering,
             "temperature": self.config.actor_rollout_ref.rollout.temperature,
         }
+        extra_info["iteration"] = self.global_steps
         output = self._run_role_updates(
             batch,
             self.actor_rollout_wg.update_actor,

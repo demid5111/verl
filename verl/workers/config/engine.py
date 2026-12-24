@@ -169,6 +169,27 @@ class QATEngineConfig(BaseConfig):
 
 
 @dataclass
+class HIDUEngineConfig(BaseConfig):
+    """Configures HiDU block selection and Hebbian updates for Megatron.
+
+    Attributes:
+        final_index_for_hebb: Last one-based layer number eligible for Hebbian updates.
+        selection_ratio: Fraction of current candidates retained per round.
+        weight_importance_iterations: Training steps between selection rounds.
+        num_hidden_layers: Number of decoder layers in the initial candidate set.
+        top_p: Optional threshold unused by the current selector.
+        is_hidu_enabled: Whether to enable HiDU training.
+    """
+
+    final_index_for_hebb: int = 21
+    selection_ratio: float = 0.1
+    weight_importance_iterations: int = 7
+    num_hidden_layers: int = 28
+    top_p: Optional[float] = None
+    is_hidu_enabled: bool = False
+
+
+@dataclass
 class McoreEngineConfig(EngineConfig):
     """Configuration for Megatron parallelism.
 
@@ -234,6 +255,7 @@ class McoreEngineConfig(EngineConfig):
     use_megatron_fsdp: bool = False
     strategy: str = "megatron"
     qat: QATEngineConfig = field(default_factory=QATEngineConfig)
+    hidu_config: HIDUEngineConfig = field(default_factory=HIDUEngineConfig)
 
     def __post_init__(self) -> None:
         super().__post_init__()
