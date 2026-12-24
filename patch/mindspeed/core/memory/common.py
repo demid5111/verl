@@ -191,7 +191,6 @@ def transformer_block_checkpointed_forward(
             # Stage 1: [2, 3]   [6, 7]
             # With self.recompute_num_layers = 2, we will recompute layers 0,4 for stage 0, and 2,6 for stage 1.
             # With self.recompute_num_layers = 3, we will recompute layers 0,1,4 for stage 0, and 2,3,6 for stage 1.
-            # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! ADD LINES BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
             for module in self.layers:
                 if (
                     module.layer_number
@@ -207,15 +206,12 @@ def transformer_block_checkpointed_forward(
             if self.checkpointing_check:
                 hidden_states.requires_grad_(True)
 
-            # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-            def should_recompute():
-                # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! ADD LINES BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+            def should_recompute(*, layer_idx=layer_idx):
                 if self.checkpointing_check is not None and not self.checkpointing_check:
                     return False
-                # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
                 if getattr(self.config, "reduce_recompute_for_last_chunk", False):
 
-                    def is_last_layer():
+                    def is_last_layer(*, layer_idx=layer_idx):
                         return (layer_idx == self.num_layers_per_pipeline_rank - 1) and mpu.is_pipeline_last_stage()
 
                     return (

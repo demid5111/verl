@@ -15,7 +15,7 @@
 
 import contextlib
 from functools import partial
-from typing import Callable, Iterator, Optional, Union
+from typing import Callable, Iterator, Optional
 
 import torch
 from megatron.core import parallel_state
@@ -51,7 +51,7 @@ from .combined_1f1b import (
 from .hybrid_cp_schedule import hybrid_context_parallel_forward_backward
 
 # Types
-Shape = Union[list[int], torch.Size]
+Shape = list[int] | torch.Size
 
 
 def get_forward_backward_func(pp_size: Optional[int] = None, vp_size: Optional[int] = None):
@@ -172,7 +172,7 @@ def deallocate_output_tensor(out, deallocate_pipeline_outputs=False):
     """
     if (out is None) or (not deallocate_pipeline_outputs):
         return
-    assert isinstance(out, torch.Tensor), "expected Tensor, found %s." % type(out).__name__
+    assert isinstance(out, torch.Tensor), f"expected Tensor, found {type(out).__name__}."
     assert out._base is None, "counter-productive to free a view of another tensor."
     out.data = torch.empty((1,), device=out.device, dtype=out.dtype)
 
@@ -187,8 +187,8 @@ def custom_backward(output, grad_output):
     """
 
     assert output.numel() == 1, "output should be pseudo-'freed' in schedule, to optimize memory"
-    assert isinstance(output, torch.Tensor), "output == '%s'." % type(output).__name__
-    assert isinstance(grad_output, (torch.Tensor, type(None))), "grad_output == '%s'." % type(grad_output).__name__
+    assert isinstance(output, torch.Tensor), f"output == '{type(output).__name__}'."
+    assert isinstance(grad_output, torch.Tensor | None), f"grad_output == '{type(grad_output).__name__}'."
 
     # Handle scalar output
     if grad_output is None:
@@ -1315,7 +1315,6 @@ def forward_backward_pipelining_with_interleaving(
             backward_input_tensor_grad = None
             # forward pass
             if f_virtual_microbatch_id is not None:
-                forward_model_chunk_id = get_model_chunk_id(f_virtual_microbatch_id, forward=True)
                 if pre_forward is not None:
                     pre_forward()
                 forward_output_tensor = forward_step_helper(f_virtual_microbatch_id, checkpoint_activations_microbatch)
@@ -1324,7 +1323,6 @@ def forward_backward_pipelining_with_interleaving(
 
             # Backward pass.
             if b_virtual_microbatch_id is not None:
-                backward_model_chunk_id = get_model_chunk_id(b_virtual_microbatch_id, forward=False)
                 if pre_backward is not None:
                     pre_backward()
                 backward_input_tensor_grad = backward_step_helper(b_virtual_microbatch_id)
@@ -1511,7 +1509,7 @@ def forward_backward_pipelining_with_interleaving(
             backward_k = k
 
             # Sync forward recv
-            def pp_pre_forward(vp_stage=None):
+            def pp_pre_forward(vp_stage=None, *, forward_k=forward_k, output_tensor=output_tensor):
                 if vp_stage is None:
                     vp_stage = get_model_chunk_id(forward_k, forward=True)
                 if not (_is_vp_first_stage(vp_stage=vp_stage) and is_pp_first_stage(pp_group)):
@@ -1530,7 +1528,7 @@ def forward_backward_pipelining_with_interleaving(
                 deallocate_output_tensor(output_tensor, config.deallocate_pipeline_outputs)
 
             # Async forward send / receive
-            def pp_post_forward(output_tensor, vp_stage=None):
+            def pp_post_forward(output_tensor, vp_stage=None, *, forward_k=forward_k, k=k):
                 nonlocal send_next_wait_handle
                 nonlocal fwd_recv_buffer
                 nonlocal fwd_wait_handles
@@ -1577,7 +1575,7 @@ def forward_backward_pipelining_with_interleaving(
                 return output_tensor
 
             # Sync backward recv
-            def pp_pre_backward(vp_stage=None):
+            def pp_pre_backward(vp_stage=None, *, backward_k=backward_k):
                 nonlocal recv_next_wait_handles
                 if vp_stage is None:
                     vp_stage = get_model_chunk_id(backward_k, forward=False)
@@ -1595,7 +1593,7 @@ def forward_backward_pipelining_with_interleaving(
                             recv_next_wait_handle.wait()
 
             # Async backward send / receive
-            def pp_post_backward(input_tensor_grad, vp_stage=None):
+            def pp_post_backward(input_tensor_grad, vp_stage=None, *, backward_k=backward_k):
                 nonlocal send_prev_wait_handle
                 nonlocal bwd_wait_handles
                 nonlocal recv_next_wait_handles

@@ -22,6 +22,8 @@ from contextlib import nullcontext
 from typing import Optional
 
 import torch
+from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.transformer_config import Qwen3VLTransformerConfig
+from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.utils import Qwen3VLVisionPatchMerger
 from megatron.core import tensor_parallel
 from megatron.core.dist_checkpointing.mapping import ShardedStateDict
 from megatron.core.dist_checkpointing.utils import replace_prefix_for_sharding
@@ -47,9 +49,6 @@ except ImportError:
 te_checkpoint = None
 if HAVE_TE:
     from megatron.core.extensions.transformer_engine import te_checkpoint
-
-from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.transformer_config import Qwen3VLTransformerConfig
-from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.utils import Qwen3VLVisionPatchMerger
 
 
 class Qwen3VLVisionTransformerBlock(TransformerBlock):
@@ -397,7 +396,7 @@ class Qwen3VLVisionTransformerBlock(TransformerBlock):
             offset = get_transformer_layer_offset(self.config, self.vp_stage, pp_rank=self.pp_group.rank())
 
             global_layer_offset = layer.layer_number - 1  # self.layer_number starts at 1
-            state_dict_prefix = f"{layer_prefix}{global_layer_offset - offset}."  # module list index in TransformerBlock # pylint: disable=line-too-long
+            state_dict_prefix = f"{layer_prefix}{global_layer_offset - offset}."
             if non_homogeneous_layers:
                 sharded_prefix = f"{layer_prefix}{global_layer_offset}."
                 sharded_pp_offset = []
@@ -412,7 +411,7 @@ class Qwen3VLVisionTransformerBlock(TransformerBlock):
         len_deepstack = len(self.deepstack_merger_list)
         deepstack_prefix = f"{prefix}deepstack_merger_list."
         for global_layer_offset, layer in enumerate(self.deepstack_merger_list):
-            state_dict_prefix = f"{deepstack_prefix}{global_layer_offset}."  # module list index in TransformerBlock # pylint: disable=line-too-long
+            state_dict_prefix = f"{deepstack_prefix}{global_layer_offset}."
             if non_homogeneous_layers:
                 sharded_prefix = f"{deepstack_prefix}{global_layer_offset}."
                 sharded_pp_offset = []
@@ -573,29 +572,10 @@ class Qwen3VLTransformerBlock(TransformerBlock):
                 # Skip recomputation when input grad computation is not needed.
                 # Need to have at least one input tensor with gradient computation
                 # for re-enterant autograd engine.
-                # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! ADD LINES BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
                 module = self._get_layer(layer_idx)
                 self.checkpointing_check = getattr(module, "checkpointing", None)
-                # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
                 if self.config.fp8 and not hidden_states.requires_grad:
                     recompute_skip_num_layers += 1
-                # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! ORIGINAL CODE BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-                # if (
-                #     layer_idx >= recompute_skip_num_layers
-                #     and layer_idx < self.config.recompute_num_layers + recompute_skip_num_layers
-                # ):
-                #     hidden_states, context = checkpoint_handler(custom(layer_idx, layer_idx + 1))
-                # else:
-                #     hidden_states, context = custom(layer_idx, layer_idx + 1)(
-                #         hidden_states,
-                #         attention_mask,
-                #         context,
-                #         context_mask,
-                #         rotary_pos_emb,
-                #         visual_pos_masks,
-                #         *deepstack_visual_embeds_tuple,
-                #     )
-                # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! OUR CODE BELOW !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
                 if self.checkpointing_check is not None and not self.checkpointing_check:
                     should_recompute = False
                 else:
@@ -616,7 +596,6 @@ class Qwen3VLTransformerBlock(TransformerBlock):
                         visual_pos_masks,
                         *deepstack_visual_embeds_tuple,
                     )
-                # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
         else:
             raise ValueError("Invalid activation recompute method.")
 

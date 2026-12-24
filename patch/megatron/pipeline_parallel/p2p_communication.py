@@ -14,7 +14,7 @@
 # limitations under the License.
 
 
-from typing import Optional, Union
+from typing import Optional
 
 import torch
 import torch.distributed as dist
@@ -22,7 +22,7 @@ from megatron.core.model_parallel_config import ModelParallelConfig
 from megatron.core.utils import nvtx_decorator
 
 # Types
-Shape = Union[list[int], torch.Size]
+Shape = list[int] | torch.Size
 
 
 def _batched_p2p_ops(
@@ -135,7 +135,7 @@ def is_single_shape(x) -> bool:
     """Check if the input is a single shape."""
     if isinstance(x, torch.Size):
         return True
-    if isinstance(x, (list, tuple)) and len(x) > 0 and all(isinstance(d, int) for d in x):
+    if isinstance(x, list | tuple) and len(x) > 0 and all(isinstance(d, int) for d in x):
         return True
     return False
 

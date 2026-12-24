@@ -392,10 +392,13 @@ def verify_imports() -> None:
     except Exception as exc:
         print("WARNING: transformer_engine.pytorch is not importable in this Ascend environment")
         print(
-            "WARNING: Do not install the PyPI transformer-engine meta package here; it is CUDA/NVIDIA-oriented and breaks Megatron fallback."
+            "WARNING: Do not install the PyPI transformer-engine meta package here; it is "
+            "CUDA/NVIDIA-oriented and breaks Megatron fallback."
         )
         print(
-            "WARNING: If Megatron-Bridge fails during import, use a Ascend image/package that provides TE-compatible modules via MindSpeed, or add a local compatibility shim before importing Megatron-Bridge."
+            "WARNING: If Megatron-Bridge fails during import, use a Ascend image/package that provides "
+            "Transformer Engine-compatible modules via MindSpeed, or add a local compatibility shim "
+            "before importing Megatron-Bridge."
         )
         print("WARNING: Original transformer_engine error:", repr(exc))
 
