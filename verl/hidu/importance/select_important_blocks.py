@@ -1,0 +1,106 @@
+"""Select transformer blocks using angular distances collected across ranks."""
+
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np 
+import torch 
+import torch.distributed as dist
+
+from verl.hidu.importance.calculate_importance_blocks import AngularDistanceWeightImportanceCalculator
+
+class WeightImportanceAnalysis:
+    """Selects transformer blocks using scores from all distributed ranks.
+
+    Attributes:
+        weight_importance_iterations: Training steps between selection rounds.
+        blocks_to_freeze: One-based layer numbers excluded from updates.
+        blocks_to_analyze: Candidates for the next selection round.
+        calculator_importance_score: Collector for this rank's angular distances.
+        npu_cards: Number of ranks in the default process group.
+    """
+
+    def __init__(self, hidu_config: Dict) -> None:
+        """Initializes all decoder blocks as candidates after distributed setup.
+
+        Args:
+            hidu_config: Mapping with weight_importance_iterations (selection
+                interval), selection_ratio (fraction retained per round), and
+                num_hidden_layers (initial candidate count).
+        """
+        self.weight_importance_iterations = hidu_config["weight_importance_iterations"]
+        self._selection_ratio = hidu_config["selection_ratio"]
+        self._num_hidden_layers = hidu_config["num_hidden_layers"]
+
+        self.blocks_to_freeze = []
+        self.blocks_to_analyze = [i for i in range(1, self._num_hidden_layers+1)]
+        self.calculator_importance_score = AngularDistanceWeightImportanceCalculator()
+        self.npu_cards = torch.distributed.get_world_size()
+
+    def provided_forward_hook(self):
+        """Provides the hook used to measure block importance.
+
+        Returns:
+            A bound forward hook to register with with_kwargs=True.
+        """
+        return self.calculator_importance_score.forward_hook
+
+    def selection_step(self):
+        """Average scores across reporting ranks and update the frozen layer list.
+
+        All ranks must participate. Each candidate needs a score from at least
+        one rank. Only retained blocks enter the next round. After selection,
+        clear the distance history and pause collection.
+
+        Raises:
+            ZeroDivisionError: If no rank reports a score for a candidate.
+        """
+        blocks_importance =self.calculator_importance_score.get_importance()
+        output = [None for _ in range(self.npu_cards)]
+        dist.all_gather_object(output, blocks_importance)
+        blocks_importance = {
+            block_number: score for subblocks in output for block_number, score in subblocks.items()}
+        importance_common = {}
+        for block in self.blocks_to_analyze:
+            temp_average_block = 0
+            num_card = 0
+            for card in list(blocks_importance.keys()):
+                if block in list(blocks_importance[card].keys()):
+                    num_card += 1
+                    temp_average_block += blocks_importance[card][block]
+            importance_common[block] = temp_average_block / num_card
+
+        blocks_importance = importance_common
+        selection_ratio = self._selection_ratio
+        self.blocks_to_analyze = self.get_adapters_to_train(
+            layers_importance = blocks_importance, 
+            selection_ratio = selection_ratio,
+        )
+
+        self.blocks_to_freeze = list(
+            set(range(1,self._num_hidden_layers + 1)) - set(self.blocks_to_analyze)
+        )
+
+        self.calculator_importance_score.reset_analyzed_blocks(self.blocks_to_freeze)
+        self.calculator_importance_score.disable_calculation()
+
+    def get_adapters_to_train(
+            self, 
+            layers_importance: Dict[str, float],
+            selection_ratio: float,
+    ) -> List[str]:
+        """Returns block identifiers in descending order of importance.
+
+        Args:
+            layers_importance: Mapping from candidate block identifiers to scores.
+            selection_ratio: Fraction of the current candidates to retain.
+
+        Returns:
+            Block identifiers ranked by decreasing score. The retained count is
+            rounded down and may be zero.
+        """
+        all_blocks = np.array(list(layers_importance.keys()))
+        all_importance = np.array(list(layers_importance.values()))
+        sorted_indices = all_importance.argsort()[::-1]
+        sorted_blocks = all_blocks[sorted_indices]
+
+        return list(sorted_blocks[: int(len(sorted_blocks)* selection_ratio)].tolist())

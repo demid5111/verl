@@ -149,3 +149,11 @@ qat:
   ignore_patterns:
     - "lm_head"
     - "*mlp.gate"
+
+hidu_config:
+  final_index_for_hebb: 8
+  selection_ratio: 0.1
+  weight_importance_iterations: 1
+  num_hidden_layers: 32
+  top_p: null
+  is_hidu_enabled: false
