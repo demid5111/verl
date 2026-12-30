@@ -31,20 +31,18 @@ class ImportanceCalculationState:
     """
 
     enable: bool
-    layers_to_analyze: list[str]
+    layers_to_analyze: list[int]
 
 
 class AngularDistanceWeightImportanceCalculator:
     """Accumulates angular distances by layer on the current distributed rank."""
 
-    _distance: dict[str, list[float]] = {}
-
     def __init__(self) -> None:
         """Starts with an empty history and collection disabled."""
-        self._distance = {}
+        self._distance: dict[int, list[float]] = {}
         self._state = ImportanceCalculationState(enable=False, layers_to_analyze=[])
 
-    def get_importance(self) -> dict[str, float]:
+    def get_importance(self) -> dict[int, dict[int, float]]:
         """Summarizes the distances recorded on this rank.
 
         Returns:
@@ -58,16 +56,14 @@ class AngularDistanceWeightImportanceCalculator:
         npu_rank[torch.distributed.get_rank()] = distance_dict
         return npu_rank
 
-    def reset_analyzed_blocks(self, transformer_block: list[str]):
+    def reset_analyzed_blocks(self, transformer_block: list[int]) -> None:
         """Clears the distance history and records a layer list.
 
         Args:
             transformer_block: Layer identifiers to store in the collection state.
         """
         self._state.layers_to_analyze = transformer_block
-        current_transformer_blocks = list(self._distance.keys())
-        for transformer_block in current_transformer_blocks:
-            self._distance.pop(transformer_block, None)
+        self._distance.clear()
 
     def forward_hook(self, module, _, kwargs, output) -> None:
         """Records distances for training or Hebbian blocks when collection is enabled.
@@ -82,9 +78,7 @@ class AngularDistanceWeightImportanceCalculator:
             input_ = kwargs["hidden_states"].transpose(1, 0)
             output_ = output[0].transpose(1, 0)
             distance = self.compute_block_distance(input_, output_)
-            if module.layer_number not in list(self._distance.keys()):
-                self._distance[module.layer_number] = [sum(distance) / len(distance)]
-            self._distance[module.layer_number].append(sum(distance) / len(distance))
+            self._distance.setdefault(module.layer_number, []).append(sum(distance) / len(distance))
 
     def enable_calculation(self) -> None:
         """Starts collecting distances without clearing previous observations."""
@@ -94,7 +88,7 @@ class AngularDistanceWeightImportanceCalculator:
         """Pauses collection and retain the recorded distances."""
         self._state.enable = False
 
-    def angular_distance(self, x_l: torch.Tensor, x_l_plus_n: torch.Tensor) -> torch.Tensor:
+    def angular_distance(self, x_l: torch.Tensor, x_l_plus_n: torch.Tensor) -> Optional[float]:
         """Computes the mean normalized angle between corresponding token vectors.
 
         Args:
@@ -127,9 +121,8 @@ class AngularDistanceWeightImportanceCalculator:
         """
         distances_without_none = list(map(lambda x: 0 if x is None else x, distances))
         return list(map(lambda x: x or max(distances_without_none), distances))
-        return max(distances)
 
-    def compute_block_distance(self, hidden_states: list[torch.Tensor], outputs: list[torch.Tensor]) -> list[float]:
+    def compute_block_distance(self, hidden_states: torch.Tensor, outputs: torch.Tensor) -> list[float]:
         """Computes angular distances for a batch of sequences.
 
         Args:

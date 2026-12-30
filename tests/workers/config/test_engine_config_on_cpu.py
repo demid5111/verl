@@ -14,7 +14,38 @@
 
 import pytest
 
-from verl.workers.config.engine import FSDPEngineConfig, McoreEngineConfig
+from verl.workers.config.engine import FSDPEngineConfig, HIDUEngineConfig, McoreEngineConfig
+
+
+class TestHIDUEngineConfig:
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("is_hidu_enabled", "false"),
+            ("num_hidden_layers", 0),
+            ("num_hidden_layers", 32.5),
+            ("weight_importance_iterations", 0),
+            ("weight_importance_iterations", True),
+            ("final_index_for_hebb", -1),
+            ("final_index_for_hebb", 33),
+            ("final_index_for_hebb", 1.5),
+            ("selection_ratio", 0),
+            ("selection_ratio", 1.01),
+            ("selection_ratio", float("nan")),
+            ("selection_ratio", True),
+            ("top_p", -0.1),
+            ("top_p", 2),
+        ],
+    )
+    def test_invalid_parameter(self, name, value):
+        with pytest.raises(ValueError, match=name):
+            HIDUEngineConfig(**{name: value})
+
+    @pytest.mark.parametrize("index", [0, 4])
+    def test_valid_boundaries(self, index):
+        HIDUEngineConfig(
+            is_hidu_enabled=True, num_hidden_layers=4, final_index_for_hebb=index, selection_ratio=1, top_p=1
+        )
 
 
 class TestMcoreEngineConfig:

@@ -36,6 +36,7 @@ __all__ = [
     "EngineConfig",
     "EngineRouterReplayConfig",
     "QATEngineConfig",
+    "HIDUEngineConfig",
 ]
 
 logger = logging.getLogger(__name__)
@@ -181,12 +182,31 @@ class HIDUEngineConfig(BaseConfig):
         is_hidu_enabled: Whether to enable HiDU training.
     """
 
-    final_index_for_hebb: int = 21
+    final_index_for_hebb: int = 8
     selection_ratio: float = 0.1
-    weight_importance_iterations: int = 7
-    num_hidden_layers: int = 28
+    weight_importance_iterations: int = 1
+    num_hidden_layers: int = 32
     top_p: Optional[float] = None
     is_hidu_enabled: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.is_hidu_enabled, bool):
+            raise ValueError("is_hidu_enabled must be a boolean")
+        for name in ("num_hidden_layers", "weight_importance_iterations"):
+            value = getattr(self, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive integer, got {value!r}")
+        if type(self.final_index_for_hebb) is not int or not 0 <= self.final_index_for_hebb <= self.num_hidden_layers:
+            raise ValueError(
+                f"final_index_for_hebb must be an integer in [0, {self.num_hidden_layers}], "
+                f"got {self.final_index_for_hebb!r}"
+            )
+        for name in ("selection_ratio", "top_p"):
+            value = getattr(self, name)
+            if name == "top_p" and value is None:
+                continue
+            if type(value) not in (int, float) or not 0 < value <= 1:
+                raise ValueError(f"{name} must be in (0, 1], got {value!r}")
 
 
 @dataclass

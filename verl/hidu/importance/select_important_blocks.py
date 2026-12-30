@@ -44,10 +44,31 @@ class WeightImportanceAnalysis:
         self._selection_ratio = hidu_config["selection_ratio"]
         self._num_hidden_layers = hidu_config["num_hidden_layers"]
 
-        self.blocks_to_freeze = []
+        self.blocks_to_freeze: list[int] = []
         self.blocks_to_analyze = [i for i in range(1, self._num_hidden_layers + 1)]
         self.calculator_importance_score = AngularDistanceWeightImportanceCalculator()
         self.npu_cards = torch.distributed.get_world_size()
+
+    def state_dict(self) -> dict:
+        """Snapshot the ordered candidates at a completed training step."""
+        return {
+            "num_hidden_layers": self._num_hidden_layers,
+            "blocks_to_analyze": self.blocks_to_analyze.copy(),
+        }
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore the selection without running another selection round."""
+        blocks = state["blocks_to_analyze"]
+        if state["num_hidden_layers"] != self._num_hidden_layers:
+            raise ValueError("HiDU checkpoint has a different number of hidden layers")
+        if (
+            not isinstance(blocks, list)
+            or any(type(i) is not int or not 1 <= i <= self._num_hidden_layers for i in blocks)
+            or len(set(blocks)) != len(blocks)
+        ):
+            raise ValueError("Invalid HiDU checkpoint block selection")
+        self.blocks_to_analyze = blocks.copy()
+        self._reset_after_selection()
 
     def provided_forward_hook(self):
         """Provides the hook used to measure block importance.
@@ -57,7 +78,7 @@ class WeightImportanceAnalysis:
         """
         return self.calculator_importance_score.forward_hook
 
-    def selection_step(self):
+    def selection_step(self) -> None:
         """Average scores across reporting ranks and update the frozen layer list.
 
         All ranks must participate. Each candidate needs a score from at least
@@ -88,6 +109,9 @@ class WeightImportanceAnalysis:
             selection_ratio=selection_ratio,
         )
 
+        self._reset_after_selection()
+
+    def _reset_after_selection(self) -> None:
         self.blocks_to_freeze = list(set(range(1, self._num_hidden_layers + 1)) - set(self.blocks_to_analyze))
 
         self.calculator_importance_score.reset_analyzed_blocks(self.blocks_to_freeze)
@@ -95,9 +119,9 @@ class WeightImportanceAnalysis:
 
     def get_adapters_to_train(
         self,
-        layers_importance: dict[str, float],
+        layers_importance: dict[int, float],
         selection_ratio: float,
-    ) -> list[str]:
+    ) -> list[int]:
         """Returns block identifiers in descending order of importance.
 
         Args:

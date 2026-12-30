@@ -74,6 +74,7 @@ verl is fast with:
 
    algo/ppo.md
    algo/grpo.md
+   hidu_cppo/README.md
    algo/dapo.md
    algo/spin.md
    algo/sppo.md

@@ -151,6 +151,7 @@ qat:
     - "*mlp.gate"
 
 hidu_config:
+  _target_: verl.workers.config.HIDUEngineConfig
   final_index_for_hebb: 8
   selection_ratio: 0.1
   weight_importance_iterations: 1

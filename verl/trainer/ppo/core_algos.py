@@ -358,10 +358,9 @@ def compute_grpo_outcome_advantage(
                 scores[i] = (scores[i] - id2mean[index[i]]) / (id2std[index[i]] + epsilon)
             else:
                 scores[i] = scores[i] - id2mean[index[i]]
-        adv_per_compl = scores
         scores = scores.unsqueeze(-1) * response_mask
 
-    return scores, scores, adv_per_compl
+    return scores, scores
 
 
 @register_adv_est(AdvantageEstimator.GRPO_VECTORIZED)

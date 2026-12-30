@@ -14,6 +14,8 @@
 import logging
 import os
 
+from transfer_queue import KVBatchMeta
+
 from verl.trainer.ppo.v1.trainer_base import PPOTrainer, register_trainer
 from verl.utils.profiler import marked_timer
 
@@ -27,6 +29,20 @@ class PPOTrainerSync(PPOTrainer):
     1. Trainer and rollout are colocated
     2. Partial rollout is disabled
     """
+
+    def _update_actor(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+        """Prune only the actor view so metrics and cleanup still see the full rollout."""
+        actor = self.config.actor_rollout_ref.actor
+        config = actor.get("cppo") if actor.get("strategy") == "megatron" else None
+        if not config or not config.enabled or config.pruning_rate == 0:
+            return super()._update_actor(batch, metrics)
+
+        from verl.trainer.ppo.v1 import cppo
+
+        update_batch = cppo.actor_batch(batch, config)
+        metrics["cppo/retained_trajectory_fraction"] = len(update_batch) / len(batch)
+        super()._update_actor(update_batch, metrics)
+        return batch
 
     def on_init_end(self):
         # update weights after loading checkpoint

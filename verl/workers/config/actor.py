@@ -38,6 +38,7 @@ __all__ = [
     "ActorConfig",
     "FSDPActorConfig",
     "McoreActorConfig",
+    "CPPOConfig",
     "VeOmniActorConfig",
     "TorchTitanActorConfig",
 ]
@@ -301,6 +302,18 @@ class ActorConfig(BaseConfig):
 
 
 @dataclass
+class CPPOConfig(BaseConfig):
+    """Prune GRPO sessions per prompt before the synchronous actor update."""
+
+    enabled: bool = False
+    pruning_rate: float = 0.5
+
+    def __post_init__(self):
+        if not 0 <= self.pruning_rate < 1:
+            raise ValueError("actor_rollout_ref.actor.cppo.pruning_rate must be in [0, 1).")
+
+
+@dataclass
 class McoreActorConfig(ActorConfig):
     """Configuration for Megatron actor models.
 
@@ -309,6 +322,7 @@ class McoreActorConfig(ActorConfig):
     Args:
         strategy (str): Training strategy set to 'megatron' for Megatron parallelism.
         megatron (dict[str, Any]): Configuration for Megatron parallelism settings.
+        cppo (CPPOConfig): Optional per-prompt pruning before the actor update.
         profile (dict[str, Any]): Configuration for profiling settings.
     """
 
@@ -316,6 +330,7 @@ class McoreActorConfig(ActorConfig):
     entropy_from_logits_with_chunking: bool = False
     entropy_from_logits_chunk_size: int = 2048
     megatron: McoreEngineConfig = field(default_factory=McoreEngineConfig)
+    cppo: CPPOConfig = field(default_factory=CPPOConfig)
     profile: dict[str, Any] = field(default_factory=dict)
     use_rollout_log_probs: bool = False
     checkpoint: CheckpointConfig = field(default_factory=CheckpointConfig)
