@@ -2098,6 +2098,8 @@ class PPOTrainer(ABC):
             "score_centering": score_centering,
             "temperature": self.config.actor_rollout_ref.rollout.temperature,
         }
+        if OmegaConf.select(self.config, "actor_rollout_ref.actor.megatron.hidu_config.is_hidu_enabled", default=False):
+            extra_info["iteration"] = self.global_steps
         output = self._run_role_updates(
             batch,
             self.actor_rollout_wg.update_actor,

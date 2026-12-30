@@ -13,6 +13,7 @@
 # limitations under the License.
 import asyncio
 import functools
+import json
 import logging
 import os
 from collections.abc import Iterator
@@ -20,6 +21,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 from functools import partial
 from itertools import chain
+from pathlib import Path
 from typing import Optional
 
 import psutil
@@ -30,6 +32,9 @@ from tensordict import TensorDict
 from torch.distributed.device_mesh import init_device_mesh
 
 from verl.checkpoint_engine import CheckpointEngineRegistry
+from verl.hidu.importance.select_important_blocks import WeightImportanceAnalysis
+from verl.hidu.model_state_manager import ModelStateManager
+from verl.hidu.utils import get_model_layers
 from verl.single_controller.base import Worker
 from verl.single_controller.base.decorator import Dispatch, make_nd_compute_dataproto_dispatch_fn, register
 from verl.trainer.distillation import distillation_ppo_loss, is_distillation_enabled
@@ -288,6 +293,40 @@ class TrainingWorker(Worker, DistProfilerExtension):
         final_output = tu.get_tensordict(tensor_dict=model_output, non_tensor_dict={"metrics": final_metrics})
         return final_output
 
+    def init_hidu(self, hidu_config):
+        """Registers HiDU hooks and configure the initial Hebbian layer range.
+
+        Call once after Megatron wraps the first model chunk in distributed
+        data parallel. Reuse the registered hooks when resuming.
+
+        Args:
+            hidu_config: Engine settings for enabling HiDU, selecting important
+                blocks and setting the inclusive final_index_for_hebb.
+        """
+        if hasattr(self, "weight_analyzer"):
+            return
+
+        from megatron.core.distributed import DistributedDataParallel
+        from megatron.core.extensions.transformer_engine import (
+            TELayerNormColumnParallelLinear,
+            TERowParallelLinear,
+        )
+
+        from verl.hidu.hebb.hebb_update import hebb_forward_hook
+
+        self.is_hidu_enabled = hidu_config["is_hidu_enabled"]
+        if self.is_hidu_enabled and type(self.engine.module[0]) is DistributedDataParallel:
+            self.weight_analyzer = WeightImportanceAnalysis(hidu_config)
+            for module in get_model_layers(self.engine.module[0]):
+                module.register_forward_hook(self.weight_analyzer.provided_forward_hook(), with_kwargs=True)
+                for sub_module in module.modules():
+                    if isinstance(sub_module, TELayerNormColumnParallelLinear) or isinstance(
+                        sub_module, TERowParallelLinear
+                    ):
+                        sub_module.register_forward_hook(hebb_forward_hook, with_kwargs=True)
+            self.blocks_for_hebb = list(range(1, hidu_config["final_index_for_hebb"] + 1))
+        self.state_model_manager = ModelStateManager()
+
     def _make_mini_batches(self, data: TensorDict) -> tuple[Iterator[TensorDict], int]:
         """Build the mini-batch iterator and total optimizer update count for one local shard."""
         mini_batch_size = tu.pop(data, key="mini_batch_size", default=None)
@@ -341,14 +380,32 @@ class TrainingWorker(Worker, DistProfilerExtension):
         Controller-owned layouts preserve explicit global boundaries. Worker-owned
         layouts derive boundaries from ``mini_batch_size`` and may shuffle rows.
         """
+        hidu_config = getattr(self, "engine_config", {}).get("hidu_config")
+        use_hidu = bool(hidu_config and hidu_config["is_hidu_enabled"])
+        if use_hidu:
+            self.init_hidu(hidu_config)
+
         mini_batches, num_optimizer_updates = self._make_mini_batches(data)
         disable_auto_offload = tu.pop(data, key="disable_auto_offload", default=False)
         # Older callers dispatch all their PPO epochs in one RPC.
         is_last_epoch_dispatch = tu.pop(data, key="is_last_epoch_dispatch", default=True)
+        if (
+            use_hidu
+            and data["iteration"] != 0
+            and data["iteration"] % self.weight_analyzer.weight_importance_iterations == 0
+        ):
+            self.weight_analyzer.calculator_importance_score.enable_calculation()
 
         with (
             self.engine.train_mode(disable_auto_offload=disable_auto_offload),
             Timer(name="train_batch", logger=None),
+            (
+                self.state_model_manager.hybrid_training_mode(
+                    self.engine.module, self.weight_analyzer.blocks_to_freeze, self.blocks_for_hebb
+                )
+                if use_hidu
+                else nullcontext()
+            ),
         ):
             update_outputs = []
 
@@ -388,6 +445,12 @@ class TrainingWorker(Worker, DistProfilerExtension):
                 output = tu.get_tensordict(tensor_dict={}, non_tensor_dict={"metrics": metrics}).cpu()
             else:
                 output = None
+            if (
+                use_hidu
+                and data["iteration"] != 0
+                and data["iteration"] % self.weight_analyzer.weight_importance_iterations == 0
+            ):
+                self.weight_analyzer.selection_step()
         return output
 
     @register(dispatch_mode=make_nd_compute_dataproto_dispatch_fn(mesh_name="train"), blocking=False)
@@ -499,10 +562,30 @@ class TrainingWorker(Worker, DistProfilerExtension):
 
     @register(dispatch_mode=Dispatch.ONE_TO_ALL)
     def save_checkpoint(self, local_path, hdfs_path=None, global_step=0, max_ckpt_to_keep=None):
+        # Selection is identical across ranks. Write before Megatron finalizes or uploads the checkpoint.
+        if hasattr(self, "weight_analyzer") and self.rank == 0 and "extra" in self.checkpoint_config.save_contents:
+            path = Path(local_path) / "extra" / "hidu_state.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            state = self.weight_analyzer.state_dict()
+            state["blocks_for_hebb"] = self.blocks_for_hebb
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(state), encoding="utf-8")
+            temporary.replace(path)
         return self.engine.save_checkpoint(local_path, hdfs_path, global_step, max_ckpt_to_keep)
 
     @register(dispatch_mode=Dispatch.ONE_TO_ALL)
     def load_checkpoint(self, local_path, hdfs_path=None, del_local_after_load=False):
+        hidu_config = self.engine_config.get("hidu_config")
+        if hidu_config and hidu_config["is_hidu_enabled"] and "extra" in self.checkpoint_config.load_contents:
+            path = Path(local_path) / "extra" / "hidu_state.json"
+            if path.is_file():
+                state = json.loads(path.read_text(encoding="utf-8"))
+                self.init_hidu(hidu_config)
+                if state["blocks_for_hebb"] != self.blocks_for_hebb:
+                    raise ValueError("HiDU checkpoint has a different Hebbian layer range")
+                self.weight_analyzer.load_state_dict(state)
+            else:
+                logger.warning("No HiDU state in %s. Previous block selections cannot be restored.", local_path)
         return self.engine.load_checkpoint(local_path, hdfs_path, del_local_after_load)
 
 
