@@ -12,7 +12,7 @@ PARALLELISM_MODE='tp4_pp2'
 DATA_FOLDER_PATH="/home/data"
 TEMP_FOLDER_PATH="${DATA_FOLDER_PATH}/tmp"
 
-# =================== 1.  RAY CLEAN =================== 
+# =================== 1.  RAY CLEAN ===================
 echo "Cleaning up old Ray processes..."
 ray stop --force || true
 sleep 5
@@ -86,7 +86,7 @@ TRAIN_DATASET="${DATA_FOLDER_PATH}/datasets/geo3k/train.parquet"
 TEST_DATASET="${DATA_FOLDER_PATH}/datasets/geo3k/test.parquet"
 DEFAULT_LOCAL_DIR="${DATA_FOLDER_PATH}/ckpt/${EXPERIMENTS_NAME}"
 
-PROJECT_NAME="${ALGORITHM_NAME}_${MODEL_ID}" 
+PROJECT_NAME="${ALGORITHM_NAME}_${MODEL_ID}"
 
 TRAIN_BATCH_SIZE=16
 PPO_MINI_BATCH_SIZE=8
@@ -271,7 +271,7 @@ if [ "${NODE_RANK}" = "0" ]; then
         npu_count_int=$(echo "${npu_count}" | awk '{print int($1)}')
         device_count=$((npu_count_int / NPUS_PER_NODE))
 
-        if [ "${device_count}" -eq "${NNODES}" ]; then 
+        if [ "${device_count}" -eq "${NNODES}" ]; then
             echo "Ray cluster ready: ${device_count} nodes"
             ray status
 

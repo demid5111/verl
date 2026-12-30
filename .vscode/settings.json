@@ -11,6 +11,5 @@
         "initializer_list": "cpp",
         "utility": "cpp"
     },
-    "iis.configDir": "",
-    "python-envs.defaultEnvManager": "ms-python.python:system"
+    "iis.configDir": ""
 }
