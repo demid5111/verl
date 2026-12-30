@@ -158,6 +158,17 @@ def validate_config(
                 )
 
     trainer_mode = OmegaConf.select(config, "trainer.v1.trainer_mode")
+    if config.algorithm.get("cppo") is not None:
+        raise ValueError("Move algorithm.cppo to actor_rollout_ref.actor.cppo and use model_engine=megatron.")
+    actor = config.actor_rollout_ref.actor
+    if actor.get("cppo") is not None and actor.get("strategy") != "megatron":
+        raise ValueError("CPPO requires a Megatron actor (model_engine=megatron).")
+    if OmegaConf.select(actor, "cppo.enabled", default=False):
+        if trainer_mode != "sync" or config.algorithm.adv_estimator != "grpo":
+            raise ValueError("CPPO requires trainer.v1.trainer_mode=sync and algorithm.adv_estimator=grpo.")
+        from verl.workers.config.actor import CPPOConfig
+
+        CPPOConfig(**actor.cppo)
     pool_enabled = bool(OmegaConf.select(config, "actor_rollout_ref.rollout.kv_cache_pool.enabled", default=False))
     if trainer_mode == "separate_async" and pool_enabled:
         raise ValueError(

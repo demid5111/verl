@@ -14,19 +14,23 @@
 
 """Configure gradient and Hebbian updates for Megatron decoder layers."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from verl.hidu.utils import get_model_layers
 
 
 class ModelStateManager:
     """Applies HiDU training modes to the first model chunk."""
 
+    @contextmanager
     def hybrid_training_mode(
         self,
         model,
         blocks_for_freeze: list[int],
         blocks_for_hebb_update: list[int],
-    ) -> None:
-        """Configures the first model chunk in place before a training pass.
+    ) -> Iterator[None]:
+        """Enable Hebbian updates only for the duration of a training pass.
 
         Frozen layers take precedence over Hebbian layers. Both run in evaluation
         mode without parameter gradients. Only the remaining layers receive the
@@ -44,18 +48,24 @@ class ModelStateManager:
             if "vision_model" in name:
                 param.requires_grad = False
 
-        for module in get_model_layers(model[0]):
-            if module.layer_number in blocks_for_hebb_update or module.layer_number in blocks_for_freeze:
-                module.eval()
-                for param in module.parameters():
-                    param.requires_grad = False
-            for sub_module in module.modules():
-                sub_module.hebb_update = (
-                    module.layer_number in blocks_for_hebb_update and module.layer_number not in blocks_for_freeze
-                )
-                sub_module.checkpointing = (
-                    module.layer_number not in blocks_for_hebb_update and module.layer_number not in blocks_for_freeze
-                )
+        hebb_modules = []
+        try:
+            for module in get_model_layers(model[0]):
+                frozen = module.layer_number in blocks_for_freeze
+                hebbian = not frozen and module.layer_number in blocks_for_hebb_update
+                if frozen or hebbian:
+                    module.eval()
+                    for param in module.parameters():
+                        param.requires_grad = False
+                for sub_module in module.modules():
+                    if hebbian:
+                        hebb_modules.append(sub_module)
+                    sub_module.hebb_update = hebbian
+                    sub_module.checkpointing = not frozen and not hebbian
+            yield
+        finally:
+            for sub_module in hebb_modules:
+                sub_module.hebb_update = False
 
     def _freeze_embedding_layer(self, model) -> None:
         """Disables gradients for parameters whose names contain "embedding".

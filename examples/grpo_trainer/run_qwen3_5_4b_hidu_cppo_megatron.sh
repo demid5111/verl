@@ -12,7 +12,7 @@ PARALLELISM_MODE='tp4_pp2'
 DATA_FOLDER_PATH="/home/data"
 TEMP_FOLDER_PATH="${DATA_FOLDER_PATH}/tmp"
 
-# =================== 1.  RAY CLEAN =================== 
+# =================== 1.  RAY CLEAN ===================
 echo "Cleaning up old Ray processes..."
 ray stop --force || true
 sleep 5
@@ -83,7 +83,7 @@ TRAIN_DATASET="${DATA_FOLDER_PATH}/datasets/geo3k/train.parquet"
 TEST_DATASET="${DATA_FOLDER_PATH}/datasets/geo3k/test.parquet"
 DEFAULT_LOCAL_DIR="${DATA_FOLDER_PATH}/ckpt/${EXPERIMENTS_NAME}"
 
-PROJECT_NAME="${ALGORITHM_NAME}_${MODEL_ID}" 
+PROJECT_NAME="${ALGORITHM_NAME}_${MODEL_ID}"
 
 TRAIN_BATCH_SIZE=16
 PPO_MINI_BATCH_SIZE=8
@@ -152,7 +152,7 @@ TRANSFER=(
 
 MODEL=(
     actor_rollout_ref.model.path=${MODEL_PATH}
-    actor_rollout_ref.model.use_remove_padding=False
+    actor_rollout_ref.model.use_remove_padding=True
     actor_rollout_ref.model.trust_remote_code=True
 )
 
@@ -171,7 +171,7 @@ ACTOR=(
     actor_rollout_ref.actor.entropy_coeff=0
     actor_rollout_ref.actor.calculate_entropy=False
     actor_rollout_ref.actor.megatron.use_mbridge=True
-    actor_rollout_ref.actor.megatron.use_remove_padding=False
+    actor_rollout_ref.actor.megatron.use_remove_padding=True
     actor_rollout_ref.actor.megatron.tensor_model_parallel_size=${MEGATRON_TP}
     actor_rollout_ref.actor.megatron.pipeline_model_parallel_size=${MEGATRON_PP}
     actor_rollout_ref.actor.megatron.context_parallel_size=${MEGATRON_CP}
@@ -181,7 +181,6 @@ ACTOR=(
     actor_rollout_ref.actor.megatron.optimizer_offload=False
     actor_rollout_ref.actor.megatron.dtype=bfloat16
     actor_rollout_ref.actor.checkpoint.strict=False
-    actor_rollout_ref.actor.checkpoint.save_contents="['model', 'extra']"
     ++actor_rollout_ref.actor.megatron.override_transformer_config.attention_backend=auto
     +actor_rollout_ref.actor.megatron.override_transformer_config.use_flash_attn=True
     +actor_rollout_ref.actor.megatron.override_transformer_config.use_naive_l2norm=True
@@ -229,7 +228,7 @@ REF=(
     actor_rollout_ref.ref.megatron.expert_model_parallel_size=${MEGATRON_EP}
     actor_rollout_ref.ref.megatron.expert_tensor_parallel_size=${MEGATRON_ETP}
     actor_rollout_ref.ref.megatron.param_offload=True
-    
+
 )
 
 TRAINER=(
@@ -260,8 +259,8 @@ EXTRA=(
 )
 
 HIDU_CPPO=(
-    +algorithm.cppo.pruning_rate=0.50
-    +algorithm.cppo.metric=largest
+    actor_rollout_ref.actor.cppo.enabled=True
+    actor_rollout_ref.actor.cppo.pruning_rate=0.50
     ++actor_rollout_ref.actor.megatron.hidu_config.final_index_for_hebb=16
     ++actor_rollout_ref.actor.megatron.hidu_config.selection_ratio=0.1
     ++actor_rollout_ref.actor.megatron.hidu_config.weight_importance_iterations=2
@@ -279,7 +278,7 @@ if [ "${NODE_RANK}" = "0" ]; then
         npu_count_int=$(echo "${npu_count}" | awk '{print int($1)}')
         device_count=$((npu_count_int / NPUS_PER_NODE))
 
-        if [ "${device_count}" -eq "${NNODES}" ]; then 
+        if [ "${device_count}" -eq "${NNODES}" ]; then
             echo "Ray cluster ready: ${device_count} nodes"
             ray status
 

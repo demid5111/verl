@@ -201,7 +201,7 @@ def transformer_block_checkpointed_forward(
                     if hasattr(module, "checkpointing"):
                         self.checkpointing_check = module.checkpointing
                     else:
-                        module.checkpointing = None
+                        self.checkpointing_check = None
                     break
             if self.checkpointing_check:
                 hidden_states.requires_grad_(True)

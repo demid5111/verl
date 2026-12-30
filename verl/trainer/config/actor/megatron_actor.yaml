@@ -15,6 +15,18 @@ _target_: verl.workers.config.McoreActorConfig
 
 strategy: megatron
 
+# Per-prompt completion pruning for synchronous GRPO actor updates.
+cppo:
+
+  # Typed configuration for completion pruning.
+  _target_: verl.workers.config.CPPOConfig
+
+  # Keep all sessions unless explicitly enabled.
+  enabled: false
+
+  # Fraction to prune in [0, 1). Always keep at least one session per prompt.
+  pruning_rate: 0.5
+
 # Whether to use chunked entropy computation
 entropy_from_logits_with_chunking: False
 

@@ -82,10 +82,10 @@ def all_gather_tp_tensors_hook(module, input, output):
 def hebb_forward_hook(module, input, kwargs, output):
     """Updates the local weight shard in place when module.hebb_update is enabled.
 
-    All tensor-parallel ranks must enter the hook together. The hook computes
+    All tensor- and data-parallel ranks must enter the hook in the same order. The hook computes
     a correlation from batch-averaged activations, subtracts a weight term
-    scaled by mean squared output, and normalizes each update column. It
-    applies a step of 1e-6 and disables gradients for the updated weight.
+    scaled by mean squared output, and normalizes each update column. It averages
+    the normalized updates across replicas before applying a step of 1e-6.
 
     Register with with_kwargs=True. The forward output is left unchanged.
 
@@ -104,18 +104,14 @@ def hebb_forward_hook(module, input, kwargs, output):
         yx = y.mean(_sequence_axis).transpose(0, 1) @ x.mean(_sequence_axis)
         yw = (y**2).mean(1).mean(0).unsqueeze(1) * full_weight
         delta = F.normalize(yx - yw, dim=0)
-        new_weight = lr * delta + full_weight
-        new_weight.requires_grad = False
         tp_size = mpu.get_tensor_model_parallel_world_size()
         current_rank = mpu.get_tensor_model_parallel_rank()
-
-        if isinstance(module, TELayerNormColumnParallelLinear):
-            start_col = int(current_rank * new_weight.size(0) / tp_size)
-            end_col = int(start_col + new_weight.size(0) / tp_size)
-            module.weight.data.copy_(new_weight[start_col:end_col, :]).contiguous()
-            module.weight.requires_grad_(False)
-        elif isinstance(module, TERowParallelLinear):
-            start_row = int(current_rank * new_weight.size(1) / tp_size)
-            end_row = int(start_row + new_weight.size(1) / tp_size)
-            module.weight.data.copy_(new_weight[:, start_row:end_row]).contiguous()
-            module.weight.requires_grad_(False)
+        shard_dim = 0 if isinstance(module, TELayerNormColumnParallelLinear) else 1
+        local_delta = delta.chunk(tp_size, dim=shard_dim)[current_rank].contiguous()
+        dp_group = mpu.get_data_parallel_group()
+        dp_size = dist.get_world_size(group=dp_group)
+        if dp_size > 1:
+            dist.all_reduce(local_delta, op=dist.ReduceOp.SUM, group=dp_group)
+            local_delta.div_(dp_size)
+        module.weight.data.copy_(lr * local_delta + module.weight.detach())
+        module.weight.requires_grad_(False)
